@@ -376,6 +376,7 @@ services:
       - MAIL_DOMAIN=${MAIL_DOMAIN:-example.com}
       - MAIL_HOSTNAME=${MAIL_HOSTNAME:-mail.example.com}
       - MAIL_SERVER_TYPE=${MAIL_SERVER_TYPE:-stalwart}
+      - MAIL_SERVER_HOST=${MAIL_SERVER_HOST:-stalwart}
       - CALDAV_URL=${CALDAV_URL:-}
       - CARDDAV_URL=${CARDDAV_URL:-}
       - ADMIN_USER=${ADMIN_EMAIL:-admin@example.com}
@@ -387,11 +388,13 @@ services:
       - MONITOR_WEBHOOK_URL=${MONITOR_WEBHOOK_URL:-}
       - MONITOR_HEALTHCHECK_URL=${MONITOR_HEALTHCHECK_URL:-}
       - MONITOR_CLI_ALERT_PATH=/data/monitoring/cli-alerts.json
-      - MONITOR_LOG_PATH=/var/log/mail.log
+      - MONITOR_LOG_PATH=${MONITOR_LOG_PATH:-/var/log/mail/mail.log}
       - MONITOR_CERT_PATHS=${MONITOR_CERT_PATHS:-}
     volumes:
       - profile-data:/data
       - monitoring-data:/data/monitoring
+      - mail-logs:/var/log/mail:ro
+      - mail-config:/etc/ssl/mail:ro
     networks:
       - darkpipe
     deploy:
@@ -421,6 +424,8 @@ volumes:
   roundcube-data:
     driver: local
   monitoring-data:
+    driver: local
+  mail-logs:
     driver: local
   snappymail-data:
     driver: local

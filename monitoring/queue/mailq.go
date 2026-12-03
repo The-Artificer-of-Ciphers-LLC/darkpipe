@@ -9,7 +9,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"time"
 )
@@ -53,8 +55,25 @@ func SetPostqueueExecutor(executor PostqueueExecutor) {
 	defaultExecutor = executor
 }
 
+// isPostfixServer returns true when MAIL_SERVER_TYPE is unset or a Postfix-based server.
+func isPostfixServer() (bool, string) {
+	serverType := os.Getenv("MAIL_SERVER_TYPE")
+	if serverType == "" || serverType == "postfix" || serverType == "postfix-dovecot" {
+		return true, serverType
+	}
+	return false, serverType
+}
+
 // GetQueueStats retrieves queue statistics from Postfix.
+// For non-Postfix mail servers (e.g. stalwart, maddy) or when postqueue is unavailable,
+// it returns empty/healthy stats with an informational note instead of an error.
 func GetQueueStats() (*QueueStats, error) {
+	if ok, serverType := isPostfixServer(); !ok {
+		return &QueueStats{
+			Timestamp: time.Now(),
+			Note:      fmt.Sprintf("queue monitoring not applicable for %s", serverType),
+		}, nil
+	}
 	return GetQueueStatsWithExecutor(defaultExecutor)
 }
 
@@ -62,6 +81,12 @@ func GetQueueStats() (*QueueStats, error) {
 func GetQueueStatsWithExecutor(executor PostqueueExecutor) (*QueueStats, error) {
 	output, err := executor.Execute()
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return &QueueStats{
+				Timestamp: time.Now(),
+				Note:      "postqueue binary not available",
+			}, nil
+		}
 		// Empty queue returns exit code 0 with no output
 		// Non-zero exit with no output likely means queue is empty but command succeeded
 		if len(output) == 0 {
