@@ -54,7 +54,9 @@ telnet gmail-smtp-in.l.google.com 25</code></pre>
         <p class="mb-2 text-xs font-medium uppercase tracking-wider text-ghost">WireGuard setup</p>
         <pre class="overflow-x-auto rounded-lg border border-slate-mid/30 bg-slate-deep p-4 font-mono text-xs text-cloud"><code># 1. On each machine, generate a key pair (cloud + home)
 sudo apt install -y wireguard-tools
-wg genkey   # prints private key; press Enter to print the public key
+PRIVATE_KEY=$(wg genkey)
+echo "Private key: $PRIVATE_KEY"
+echo "Public key:  $(echo "$PRIVATE_KEY" | wg pubkey)"
 # Write wg0.conf on each machine: cloud 10.8.0.1 / home 10.8.0.2
 # (ready-made templates in transport/wireguard/config)
 
