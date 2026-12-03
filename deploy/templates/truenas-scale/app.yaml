@@ -1,6 +1,6 @@
-app_version: "1.0.0"
+app_version: "1.1.0"
 name: "darkpipe"
-version: "1.0.0"
+version: "1.1.0"
 train: "community"
 title: "DarkPipe - Self-Hosted Email"
 description: "Cloud-fronted, personal-device-backed email sovereignty. DarkPipe receives mail via a cloud relay and delivers it to your home device over an encrypted WireGuard tunnel, ensuring your email lives on your hardware while remaining fully functional from the outside."

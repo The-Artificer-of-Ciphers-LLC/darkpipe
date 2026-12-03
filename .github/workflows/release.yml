@@ -10,61 +10,8 @@ permissions:
   contents: write
 
 jobs:
-  create-release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}
-          body: |
-            ## DarkPipe ${{ github.ref_name }}
-            
-            ### Deployment
-            
-            **Pre-built images (recommended for most users):**
-            ```bash
-            # Default stack (Stalwart + SnappyMail)
-            docker pull ghcr.io/${{ github.repository }}/cloud-relay:${{ github.ref_name }}
-            docker pull ghcr.io/${{ github.repository }}/home-stalwart:${{ github.ref_name }}-default
-            docker pull ghcr.io/${{ github.repository }}/home-profile-server:${{ github.ref_name }}
-            
-            # Maddy stack (Maddy + SnappyMail)
-            docker pull ghcr.io/${{ github.repository }}/cloud-relay:${{ github.ref_name }}
-            docker pull ghcr.io/${{ github.repository }}/home-maddy:${{ github.ref_name }}-maddy
-            docker pull ghcr.io/${{ github.repository }}/home-profile-server:${{ github.ref_name }}
-            
-            # Conservative stack (Postfix+Dovecot + Roundcube + Radicale)
-            docker pull ghcr.io/${{ github.repository }}/cloud-relay:${{ github.ref_name }}
-            docker pull ghcr.io/${{ github.repository }}/home-postfix-dovecot:${{ github.ref_name }}-conservative
-            docker pull ghcr.io/${{ github.repository }}/home-profile-server:${{ github.ref_name }}
-            ```
-            
-            **Setup tools:**
-            Download the platform-specific binaries from the assets below:
-            ```bash
-            # Setup wizard
-            chmod +x darkpipe-setup-<os>-<arch>
-            ./darkpipe-setup-<os>-<arch>
-            
-            # DNS configuration tool
-            chmod +x dns-setup-<os>-<arch>
-            ./dns-setup-<os>-<arch> --domain yourdomain.com --relay-hostname relay.yourdomain.com --relay-ip YOUR_VPS_IP
-            ```
-            
-            **Custom builds:**
-            Fork this repository and trigger the "Build Custom Stack" workflow with your component selection.
-            
-            ### What's Changed
-            
-            See release notes below.
-
   build-setup-tool:
     runs-on: ubuntu-latest
-    needs: create-release
     strategy:
       matrix:
         include:
@@ -92,14 +39,14 @@ jobs:
             -o darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }} \
             ./cmd/darkpipe-setup/
 
-      - name: Upload release asset
-        uses: softprops/action-gh-release@v2
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          files: deploy/setup/darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }}
+          name: darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }}
+          path: deploy/setup/darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }}
 
   build-dns-tool:
     runs-on: ubuntu-latest
-    needs: create-release
     strategy:
       matrix:
         include:
@@ -126,14 +73,14 @@ jobs:
             -o dns-setup-${{ matrix.os }}-${{ matrix.arch }} \
             ./dns/cmd/dns-setup/
 
-      - name: Upload release asset
-        uses: softprops/action-gh-release@v2
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          files: dns-setup-${{ matrix.os }}-${{ matrix.arch }}
+          name: dns-setup-${{ matrix.os }}-${{ matrix.arch }}
+          path: dns-setup-${{ matrix.os }}-${{ matrix.arch }}
 
   build-profile-server:
     runs-on: ubuntu-latest
-    needs: create-release
     strategy:
       matrix:
         include:
@@ -161,10 +108,11 @@ jobs:
             -o profile-server-${{ matrix.os }}-${{ matrix.arch }} \
             ./cmd/profile-server/
 
-      - name: Upload release asset
-        uses: softprops/action-gh-release@v2
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          files: home-device/profiles/profile-server-${{ matrix.os }}-${{ matrix.arch }}
+          name: profile-server-${{ matrix.os }}-${{ matrix.arch }}
+          path: home-device/profiles/profile-server-${{ matrix.os }}-${{ matrix.arch }}
 
   publish-release:
     runs-on: ubuntu-latest
@@ -172,6 +120,93 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: softprops/action-gh-release@v2
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
         with:
-          draft: false
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify binaries and generate checksums
+        run: |
+          for tool in darkpipe-setup dns-setup profile-server; do
+            for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+              f="release-assets/${tool}-${target}"
+              if [ ! -s "$f" ]; then
+                echo "Missing or empty release asset: $f" >&2
+                exit 1
+              fi
+              chmod +x "$f"
+            done
+          done
+          (cd release-assets && sha256sum darkpipe-setup-* dns-setup-* profile-server-* > SHA256SUMS.txt)
+          ls -lh release-assets/
+
+      - name: Create draft release, upload assets, and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+
+          cat > release-body.md <<EOF
+          ## DarkPipe ${TAG}
+
+          ### Deployment
+
+          **Pre-built images (recommended for most users):**
+          \`\`\`bash
+          # Default stack (Stalwart + SnappyMail)
+          docker pull ghcr.io/${REPO_LOWER}/cloud-relay:${TAG}
+          docker pull ghcr.io/${REPO_LOWER}/home-stalwart:${TAG}-default
+          docker pull ghcr.io/${REPO_LOWER}/home-profile-server:${TAG}
+
+          # Maddy stack (Maddy + SnappyMail)
+          docker pull ghcr.io/${REPO_LOWER}/cloud-relay:${TAG}
+          docker pull ghcr.io/${REPO_LOWER}/home-maddy:${TAG}-maddy
+          docker pull ghcr.io/${REPO_LOWER}/home-profile-server:${TAG}
+
+          # Conservative stack (Postfix+Dovecot + Roundcube + Radicale)
+          docker pull ghcr.io/${REPO_LOWER}/cloud-relay:${TAG}
+          docker pull ghcr.io/${REPO_LOWER}/home-postfix-dovecot:${TAG}-conservative
+          docker pull ghcr.io/${REPO_LOWER}/home-profile-server:${TAG}
+          \`\`\`
+
+          **Setup tools & binaries:**
+          Download the platform-specific binaries from the assets below and verify checksums with \`sha256sum -c SHA256SUMS.txt\`:
+          \`\`\`bash
+          # Setup wizard
+          chmod +x darkpipe-setup-<os>-<arch>
+          ./darkpipe-setup-<os>-<arch>
+
+          # DNS configuration tool
+          chmod +x dns-setup-<os>-<arch>
+          ./dns-setup-<os>-<arch> --domain yourdomain.com --relay-hostname relay.yourdomain.com --relay-ip YOUR_VPS_IP
+
+          # Profile server (optional standalone binary)
+          chmod +x profile-server-<os>-<arch>
+          ./profile-server-<os>-<arch>
+          \`\`\`
+
+          **Custom builds:**
+          Fork this repository and trigger the "Build Custom Stack" workflow with your component selection.
+
+          ### What's Changed
+          EOF
+
+          CREATE_ARGS=(
+            "$TAG"
+            --repo "${{ github.repository }}"
+            --draft
+            --title "$TAG"
+            --notes-file release-body.md
+            --generate-notes
+          )
+          case "$TAG" in
+            *-rc*|*-beta*|*-alpha*)
+              CREATE_ARGS+=(--prerelease)
+              ;;
+          esac
+
+          gh release create "${CREATE_ARGS[@]}"
+          gh release upload "$TAG" --repo "${{ github.repository }}" release-assets/* --clobber
+          gh release edit "$TAG" --repo "${{ github.repository }}" --draft=false
