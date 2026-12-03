@@ -67,6 +67,30 @@ echo "    Hostname: ${MAIL_HOSTNAME}"
 echo "    Admin email: ${ADMIN_EMAIL}"
 
 # ============================================================================
+# Populate Writable tmpfs Configuration Directories
+# ============================================================================
+
+if [ -d /etc/postfix-defaults ]; then
+  cp -a /etc/postfix-defaults/. /etc/postfix/
+fi
+
+if [ -d /etc/dovecot-defaults ]; then
+  cp -a /etc/dovecot-defaults/. /etc/dovecot/
+fi
+
+if [ -f /etc/darkpipe-config/vmailbox ]; then
+  cp /etc/darkpipe-config/vmailbox /etc/postfix/vmailbox
+fi
+
+if [ -f /etc/darkpipe-config/virtual ]; then
+  cp /etc/darkpipe-config/virtual /etc/postfix/virtual
+fi
+
+if [ -f /etc/darkpipe-config/dovecot-users ]; then
+  cp /etc/darkpipe-config/dovecot-users /etc/dovecot/users
+fi
+
+# ============================================================================
 # Generate Self-Signed TLS Certificate
 # ============================================================================
 
@@ -127,11 +151,6 @@ else
   exit 1
 fi
 
-# Convert text map files to LMDB database format
-postmap lmdb:/etc/postfix/vmailbox
-postmap lmdb:/etc/postfix/virtual
-echo "    Postfix maps compiled to LMDB format"
-
 # ============================================================================
 # Create Initial Dovecot Users File
 # ============================================================================
@@ -139,12 +158,35 @@ echo "    Postfix maps compiled to LMDB format"
 echo "==> Initializing Dovecot users"
 
 if [ -f /etc/dovecot/users ]; then
-  chmod 0600 /etc/dovecot/users
   echo "    Using existing users file"
 else
   echo "    ERROR: users file not found at /etc/dovecot/users"
   exit 1
 fi
+
+# Provision ADMIN_EMAIL / ADMIN_PASSWORD if set and not already present
+if [ -n "${ADMIN_EMAIL:-}" ] && [[ "$ADMIN_EMAIL" == *@* ]]; then
+  admin_user="${ADMIN_EMAIL%@*}"
+  admin_domain="${ADMIN_EMAIL#*@}"
+
+  if ! awk -F: -v email="$ADMIN_EMAIL" '$1 == email {found=1} END {exit !found}' /etc/dovecot/users; then
+    echo "    Provisioning Dovecot user for ${ADMIN_EMAIL}"
+    password_hash=$(doveadm pw -s SHA512-CRYPT -p "${ADMIN_PASSWORD}")
+    echo "${ADMIN_EMAIL}:${password_hash}:5000:5000::/var/mail/vhosts/${admin_domain}/${admin_user}" >> /etc/dovecot/users
+  fi
+
+  if ! awk -v email="$ADMIN_EMAIL" '$1 == email {found=1} END {exit !found}' /etc/postfix/vmailbox; then
+    echo "    Provisioning Postfix vmailbox for ${ADMIN_EMAIL}"
+    echo "${ADMIN_EMAIL}    ${admin_domain}/${admin_user}/" >> /etc/postfix/vmailbox
+  fi
+fi
+
+chmod 0600 /etc/dovecot/users
+
+# Convert text map files to LMDB database format
+postmap lmdb:/etc/postfix/vmailbox
+postmap lmdb:/etc/postfix/virtual
+echo "    Postfix maps compiled to LMDB format"
 
 # ============================================================================
 # Create Maildirs for All Users in vmailbox

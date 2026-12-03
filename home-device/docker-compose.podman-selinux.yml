@@ -26,9 +26,9 @@ services:
   postfix-dovecot:
     profiles: ["postfix-dovecot"]
     volumes:
-      - ./postfix-dovecot/postfix/vmailbox:/etc/postfix/vmailbox:ro,z
-      - ./postfix-dovecot/postfix/virtual:/etc/postfix/virtual:ro,z
-      - ./postfix-dovecot/dovecot/users:/etc/dovecot/users:ro,z
+      - ./postfix-dovecot/postfix/vmailbox:/etc/darkpipe-config/vmailbox:ro,z
+      - ./postfix-dovecot/postfix/virtual:/etc/darkpipe-config/virtual:ro,z
+      - ./postfix-dovecot/dovecot/users:/etc/darkpipe-config/dovecot-users:ro,z
       - mail-data:/var/mail/vhosts
       - mail-config:/etc/postfix-dovecot
 
