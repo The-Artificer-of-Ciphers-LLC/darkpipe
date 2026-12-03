@@ -294,6 +294,10 @@ services:
       # DKIM signing selector. Must match the selector published by dns-setup
       # (e.g., darkpipe-2026q4). Defaults to "darkpipe" when unset.
       - DKIM_SELECTOR=${DKIM_SELECTOR:-darkpipe}
+    command:
+      - /bin/sh
+      - -c
+      - 'printf "selector = \"%s\";\n" "${DKIM_SELECTOR:-darkpipe}" > /tmp/dkim_selector.inc && exec /usr/bin/rspamd -f'
     volumes:
       - ./spam-filter/rspamd/local.d:/etc/rspamd/local.d:ro
       - ./spam-filter/rspamd/override.d:/etc/rspamd/override.d:ro
