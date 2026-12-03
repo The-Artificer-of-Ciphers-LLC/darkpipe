@@ -60,6 +60,7 @@ services:
       - KILL
     read_only: true
     tmpfs:
+      - /etc/postfix
       - /var/lib/postfix
       - /tmp
       - /run
