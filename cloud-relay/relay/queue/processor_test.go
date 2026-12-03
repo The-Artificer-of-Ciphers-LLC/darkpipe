@@ -307,3 +307,44 @@ func TestProcessSingle(t *testing.T) {
 		t.Error("Forward was not called")
 	}
 }
+
+func TestProcessQueue_SkipsCorruptedHead(t *testing.T) {
+	tempDir := t.TempDir()
+	cfg := QueueConfig{
+		KeyPath:      filepath.Join(tempDir, "identity"),
+		MaxRAMBytes:  10 * 1024 * 1024,
+		MaxMessages:  100,
+		TTLHours:     24,
+		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
+	}
+
+	q, err := NewMessageQueue(cfg)
+	if err != nil {
+		t.Fatalf("NewMessageQueue() error: %v", err)
+	}
+	defer q.Close()
+
+	ctx := context.Background()
+	if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader([]byte("Message-ID: <corrupt-head@example.com>\r\n\r\nBad"))); err != nil {
+		t.Fatalf("Enqueue(corrupt) error: %v", err)
+	}
+	if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader([]byte("Message-ID: <healthy-tail@example.com>\r\n\r\nGood"))); err != nil {
+		t.Fatalf("Enqueue(healthy) error: %v", err)
+	}
+
+	// Corrupt the head message
+	q.mu.Lock()
+	q.messages["<corrupt-head@example.com>"].EncryptedData[0] ^= 0xFF
+	q.mu.Unlock()
+
+	mock := &mockForwarder{}
+	q.processQueue(ctx, mock)
+
+	// Corrupted head should be quarantined/removed and healthy tail delivered
+	if mock.getCallCount() != 1 {
+		t.Errorf("Forward called %d times, want 1", mock.getCallCount())
+	}
+	if q.Len() != 0 {
+		t.Errorf("Queue length = %d after processing, want 0", q.Len())
+	}
+}

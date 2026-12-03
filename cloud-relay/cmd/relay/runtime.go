@@ -34,6 +34,7 @@ type relayRuntime struct {
 	server             relayServer
 	notifier           notify.Notifier
 	transportForwarder forward.Forwarder
+	activeForwarder    forward.Forwarder
 	processorCancel    context.CancelFunc
 	ephemeralCancel    context.CancelFunc
 	tlsMonitorCancel   context.CancelFunc
@@ -87,6 +88,7 @@ func newRelayRuntimeWithFactories(cfg *config.Config, factories relayRuntimeFact
 		server:             server,
 		notifier:           notifier,
 		transportForwarder: transportForwarder,
+		activeForwarder:    activeForwarder,
 		processorCancel:    processorCancel,
 		ephemeralCancel:    ephemeralCancel,
 		tlsMonitorCancel:   tlsMonitorCancel,
@@ -124,7 +126,11 @@ func (r *relayRuntime) Close() error {
 			firstErr = err
 		}
 	}
-	if r.transportForwarder != nil {
+	if r.activeForwarder != nil {
+		if err := r.activeForwarder.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	} else if r.transportForwarder != nil {
 		if err := r.transportForwarder.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -336,6 +342,14 @@ func buildActiveForwarder(
 		}
 		msgQueue.SetOverflow(overflow)
 		log.Println("S3 overflow storage enabled")
+	}
+
+	if cfg.QueueSnapshotPath != "" {
+		if _, err := os.Stat(cfg.QueueSnapshotPath); err == nil {
+			if err := msgQueue.Restore(); err != nil {
+				log.Printf("WARNING: Failed to restore queue snapshot %s: %v", cfg.QueueSnapshotPath, err)
+			}
+		}
 	}
 
 	processorCtx, cancel := context.WithCancel(context.Background())

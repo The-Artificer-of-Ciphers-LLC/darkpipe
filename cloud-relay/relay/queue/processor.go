@@ -7,6 +7,7 @@ package queue
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log"
 	"time"
@@ -107,8 +108,16 @@ func (q *MessageQueue) processSingle(ctx context.Context, transport Forwarder, i
 	// Dequeue and decrypt
 	msg, plaintext, err := q.Dequeue(id)
 	if err != nil {
-		// Message not found (might have been dequeued by another process)
-		return nil
+		if errors.Is(err, ErrCorruptedMessage) {
+			log.Printf("WARNING: Quarantined corrupted queued message %s: %v", id, err)
+			return nil
+		}
+		if errors.Is(err, ErrNotFound) {
+			// Message not found (might have been dequeued by another process)
+			return nil
+		}
+		// Transient error (e.g. overflow download failure) - stop batch
+		return err
 	}
 
 	// Attempt delivery with exponential backoff

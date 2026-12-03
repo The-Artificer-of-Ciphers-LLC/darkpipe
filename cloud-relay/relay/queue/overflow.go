@@ -17,6 +17,15 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
+// ObjectStore defines the methods needed for overflow storage.
+// This allows testing queue overflow logic without requiring a real S3 connection.
+type ObjectStore interface {
+	Upload(ctx context.Context, messageID string, data []byte) (string, error)
+	Download(ctx context.Context, key string) ([]byte, error)
+	Delete(ctx context.Context, key string) error
+	List(ctx context.Context, prefix string) ([]string, error)
+}
+
 // OverflowStorage provides S3-compatible overflow storage for queued messages.
 // Messages are stored already-encrypted (age encryption happens in queue.go before upload).
 type OverflowStorage struct {

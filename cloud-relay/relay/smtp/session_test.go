@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/forward"
+	"github.com/emersion/go-smtp"
 )
 
 func TestSession_Mail(t *testing.T) {
@@ -258,5 +259,32 @@ func TestSession_MultipleMessages(t *testing.T) {
 
 	if calls[1].Data != "Second message" {
 		t.Errorf("second message data = %q, want %q", calls[1].Data, "Second message")
+	}
+}
+
+func TestSession_DataWithForwarderErrorReturns554(t *testing.T) {
+	t.Parallel()
+
+	mockFwd := forward.NewMockForwarder()
+	mockFwd.ForwardError = errors.New("home device offline")
+
+	session := &Session{forwarder: mockFwd}
+	session.from = "sender@example.com"
+	session.to = []string{"recipient@example.com"}
+
+	err := session.Data(strings.NewReader("Test message"))
+	if err == nil {
+		t.Fatal("Data: expected error from forwarder, got nil")
+	}
+
+	var smtpErr *smtp.SMTPError
+	if !errors.As(err, &smtpErr) {
+		t.Fatalf("expected *smtp.SMTPError, got %T: %v", err, err)
+	}
+	if smtpErr.Code != 554 {
+		t.Errorf("SMTPError.Code = %d, want 554", smtpErr.Code)
+	}
+	if smtpErr.EnhancedCode != (smtp.EnhancedCode{5, 7, 1}) {
+		t.Errorf("SMTPError.EnhancedCode = %v, want {5, 7, 1}", smtpErr.EnhancedCode)
 	}
 }

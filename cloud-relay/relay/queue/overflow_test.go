@@ -5,18 +5,8 @@
 package queue
 
 import (
-	"context"
 	"testing"
 )
-
-// ObjectStore interface defines the methods needed for overflow storage.
-// This allows testing queue overflow logic without requiring a real S3 connection.
-type ObjectStore interface {
-	Upload(ctx context.Context, messageID string, data []byte) (string, error)
-	Download(ctx context.Context, key string) ([]byte, error)
-	Delete(ctx context.Context, key string) error
-	List(ctx context.Context, prefix string) ([]string, error)
-}
 
 // Verify OverflowStorage implements ObjectStore interface
 var _ ObjectStore = (*OverflowStorage)(nil)

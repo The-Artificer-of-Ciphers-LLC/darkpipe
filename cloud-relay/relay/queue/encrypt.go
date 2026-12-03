@@ -12,6 +12,7 @@ import (
 	"hash/crc32"
 	"io"
 	"os"
+	"path/filepath"
 
 	"filippo.io/age"
 )
@@ -49,6 +50,11 @@ func LoadOrCreateIdentity(path string) (*age.X25519Identity, error) {
 	identity, err := GenerateIdentity()
 	if err != nil {
 		return nil, err
+	}
+
+	// Ensure parent directory exists (fresh /data volumes)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, fmt.Errorf("create identity directory for %s: %w", path, err)
 	}
 
 	// Write to file with 0600 permissions

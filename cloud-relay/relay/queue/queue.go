@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -26,6 +27,9 @@ var (
 
 	// ErrNotFound is returned when a message ID is not in the queue.
 	ErrNotFound = errors.New("queue: message not found")
+
+	// ErrCorruptedMessage is returned when a queued message fails decryption or checksum verification.
+	ErrCorruptedMessage = errors.New("queue: corrupted message")
 )
 
 // QueuedMessage represents a message stored in the encrypted queue.
@@ -62,7 +66,7 @@ type MessageQueue struct {
 	snapshotPath    string
 	maxMessages     int
 	ttlHours        int
-	overflow        *OverflowStorage // S3-compatible overflow storage (nil if disabled)
+	overflow        ObjectStore // S3-compatible overflow storage (nil if disabled)
 }
 
 // NewMessageQueue creates a new encrypted message queue.
@@ -107,6 +111,16 @@ func NewMessageQueue(cfg QueueConfig) (*MessageQueue, error) {
 // SetOverflow injects overflow storage into the queue.
 // Must be called before Enqueue if overflow is needed.
 func (q *MessageQueue) SetOverflow(overflow *OverflowStorage) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if overflow == nil {
+		q.overflow = nil
+		return
+	}
+	q.overflow = overflow
+}
+
+func (q *MessageQueue) setOverflowStore(overflow ObjectStore) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.overflow = overflow
@@ -216,24 +230,34 @@ func (q *MessageQueue) Dequeue(id string) (*QueuedMessage, []byte, error) {
 	// Decrypt message
 	plaintext, err := Decrypt(encryptedData, msg.Checksum, q.identity)
 	if err != nil {
-		return nil, nil, fmt.Errorf("decrypt message: %w", err)
+		// Quarantine/pop permanently corrupted item so it doesn't stall the queue forever
+		q.removeLocked(id)
+		return nil, nil, fmt.Errorf("%w: %v", ErrCorruptedMessage, err)
 	}
 
 	// Remove from queue
+	q.removeLocked(id)
+
+	return msg, plaintext, nil
+}
+
+// removeLocked removes a message from q.messages and q.order and updates currentRAMBytes.
+// Caller must hold q.mu.Lock().
+func (q *MessageQueue) removeLocked(id string) {
+	msg, exists := q.messages[id]
+	if !exists {
+		return
+	}
 	delete(q.messages, id)
 	if !msg.InOverflow {
 		q.currentRAMBytes -= msg.Size
 	}
-
-	// Remove from order slice
 	for i, oid := range q.order {
 		if oid == id {
 			q.order = append(q.order[:i], q.order[i+1:]...)
 			break
 		}
 	}
-
-	return msg, plaintext, nil
 }
 
 // Len returns the number of messages in the queue.
@@ -254,10 +278,10 @@ func (q *MessageQueue) RAMUsage() int64 {
 // Returns the number of messages purged.
 func (q *MessageQueue) PurgeExpired() int {
 	q.mu.Lock()
-	defer q.mu.Unlock()
-
 	expireTime := time.Now().Add(-time.Duration(q.ttlHours) * time.Hour)
 	purged := 0
+	overflow := q.overflow
+	var overflowKeys []string
 
 	// Build new order slice without expired messages
 	newOrder := make([]string, 0, len(q.order))
@@ -266,15 +290,44 @@ func (q *MessageQueue) PurgeExpired() int {
 		if msg.EnqueuedAt.Before(expireTime) {
 			// Expired - remove
 			delete(q.messages, id)
-			q.currentRAMBytes -= msg.Size
+			if !msg.InOverflow {
+				q.currentRAMBytes -= msg.Size
+			} else if msg.OverflowKey != "" {
+				overflowKeys = append(overflowKeys, msg.OverflowKey)
+			}
 			purged++
 		} else {
 			newOrder = append(newOrder, id)
 		}
 	}
 	q.order = newOrder
+	q.mu.Unlock()
+
+	if overflow != nil {
+		for _, key := range overflowKeys {
+			if err := overflow.Delete(context.Background(), key); err != nil {
+				log.Printf("WARNING: Failed to delete expired overflow message %s: %v", key, err)
+			}
+		}
+	}
 
 	return purged
+}
+
+type snapshotMessage struct {
+	ID          string    `json:"id"`
+	From        string    `json:"from"`
+	To          []string  `json:"to"`
+	EnqueuedAt  time.Time `json:"enqueued_at"`
+	Checksum    uint32    `json:"checksum,omitempty"`
+	Size        int64     `json:"size"`
+	InOverflow  bool      `json:"in_overflow"`
+	OverflowKey string    `json:"overflow_key,omitempty"`
+}
+
+type snapshot struct {
+	CreatedAt time.Time         `json:"created_at"`
+	Messages  []snapshotMessage `json:"messages"`
 }
 
 // Snapshot writes queue metadata to disk atomically.
@@ -282,22 +335,6 @@ func (q *MessageQueue) PurgeExpired() int {
 func (q *MessageQueue) Snapshot() error {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
-
-	// Build metadata snapshot
-	type snapshotMessage struct {
-		ID          string    `json:"id"`
-		From        string    `json:"from"`
-		To          []string  `json:"to"`
-		EnqueuedAt  time.Time `json:"enqueued_at"`
-		Size        int64     `json:"size"`
-		InOverflow  bool      `json:"in_overflow"`
-		OverflowKey string    `json:"overflow_key,omitempty"`
-	}
-
-	type snapshot struct {
-		CreatedAt time.Time         `json:"created_at"`
-		Messages  []snapshotMessage `json:"messages"`
-	}
 
 	snap := snapshot{
 		CreatedAt: time.Now(),
@@ -311,6 +348,7 @@ func (q *MessageQueue) Snapshot() error {
 			From:        msg.From,
 			To:          msg.To,
 			EnqueuedAt:  msg.EnqueuedAt,
+			Checksum:    msg.Checksum,
 			Size:        msg.Size,
 			InOverflow:  msg.InOverflow,
 			OverflowKey: msg.OverflowKey,
@@ -323,8 +361,11 @@ func (q *MessageQueue) Snapshot() error {
 		return fmt.Errorf("marshal snapshot: %w", err)
 	}
 
-	// Atomic write: temp file + fsync + rename
+	// Atomic write: ensure dir exists, then temp file + fsync + rename
 	dir := filepath.Dir(q.snapshotPath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("create snapshot directory: %w", err)
+	}
 	tmpFile, err := os.CreateTemp(dir, "snapshot-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp snapshot file: %w", err)
@@ -349,6 +390,60 @@ func (q *MessageQueue) Snapshot() error {
 	// Atomic rename
 	if err := os.Rename(tmpPath, q.snapshotPath); err != nil {
 		return fmt.Errorf("rename snapshot: %w", err)
+	}
+
+	return nil
+}
+
+// Restore loads recoverable queue metadata from the configured snapshot path.
+// Overflow messages are re-queued so they can be fetched from S3 and delivered;
+// RAM-only messages are skipped since their encrypted payloads are not persisted.
+func (q *MessageQueue) Restore() error {
+	if q.snapshotPath == "" {
+		return nil
+	}
+
+	data, err := os.ReadFile(q.snapshotPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read snapshot %s: %w", q.snapshotPath, err)
+	}
+
+	var snap snapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		return fmt.Errorf("unmarshal snapshot %s: %w", q.snapshotPath, err)
+	}
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	if q.messages == nil {
+		q.messages = make(map[string]*QueuedMessage)
+	}
+
+	for _, sm := range snap.Messages {
+		if !sm.InOverflow || sm.OverflowKey == "" {
+			continue
+		}
+		if _, exists := q.messages[sm.ID]; exists {
+			continue
+		}
+		if q.maxMessages > 0 && len(q.messages) >= q.maxMessages {
+			break
+		}
+		q.messages[sm.ID] = &QueuedMessage{
+			ID:          sm.ID,
+			From:        sm.From,
+			To:          sm.To,
+			EnqueuedAt:  sm.EnqueuedAt,
+			Checksum:    sm.Checksum,
+			Size:        sm.Size,
+			InOverflow:  true,
+			OverflowKey: sm.OverflowKey,
+		}
+		q.order = append(q.order, sm.ID)
 	}
 
 	return nil
