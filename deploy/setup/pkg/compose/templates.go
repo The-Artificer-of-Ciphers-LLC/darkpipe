@@ -1,39 +1,60 @@
 // Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-
 package compose
 
 import (
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/config"
 )
 
+const ghcrOwner = "ghcr.io/the-artificer-of-ciphers-llc/darkpipe"
+
 // cloudRelayService returns the cloud relay service configuration
 func cloudRelayService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
-		Image:         "ghcr.io/The-Artificer-of-Ciphers-LLC/darkpipe/cloud-relay:${VERSION:-latest}",
+		Image:         ghcrOwner + "/cloud-relay:${VERSION:-latest}",
+		Profiles:      []string{"cloud-relay"},
 		ContainerName: "darkpipe-relay",
 		Restart:       "unless-stopped",
-		Ports:         []string{"25:25"},
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		CapAdd: []string{
+			"NET_ADMIN",
+			"NET_BIND_SERVICE",
+			"DAC_OVERRIDE",
+			"CHOWN",
+			"SETGID",
+			"SETUID",
+			"KILL",
+		},
+		ReadOnly: true,
+		Tmpfs: []string{
+			"/etc/postfix",
+			"/var/lib/postfix",
+			"/tmp",
+			"/run",
+			"/var/run",
+		},
+		Ports: []string{"25:25"},
 		Environment: map[string]string{
-			"RELAY_HOSTNAME":              cfg.RelayHostname,
-			"RELAY_DOMAIN":                cfg.MailDomain,
-			"RELAY_LISTEN_ADDR":           "127.0.0.1:10025",
-			"RELAY_TRANSPORT":             cfg.Transport,
-			"RELAY_HOME_ADDR":             "10.8.0.2:25",
-			"RELAY_MAX_MESSAGE_BYTES":     "52428800",
+			"RELAY_HOSTNAME":                 cfg.RelayHostname,
+			"RELAY_DOMAIN":                   cfg.MailDomain,
+			"RELAY_LISTEN_ADDR":              "127.0.0.1:10025",
+			"RELAY_TRANSPORT":                cfg.Transport,
+			"RELAY_HOME_ADDR":                "10.8.0.2:25",
+			"RELAY_MAX_MESSAGE_BYTES":        "52428800",
+			"RELAY_STRICT_MODE":              boolToString(cfg.StrictMode),
 			"RELAY_EPHEMERAL_CHECK_INTERVAL": "60",
-			"RELAY_QUEUE_ENABLED":         boolToString(cfg.QueueEnabled),
-			"RELAY_QUEUE_KEY_PATH":        "/data/queue-keys/identity",
-			"RELAY_QUEUE_SNAPSHOT_PATH":   "/data/queue-state/snapshot.json",
+			"RELAY_QUEUE_ENABLED":            boolToString(cfg.QueueEnabled),
+			"RELAY_QUEUE_KEY_PATH":           "/data/queue-keys/identity",
+			"RELAY_QUEUE_SNAPSHOT_PATH":      "/data/queue-state/snapshot.json",
 		},
 		Volumes: []string{
 			"postfix-queue:/var/spool/postfix",
 			"certbot-etc:/etc/letsencrypt:ro",
 			"queue-data:/data",
 		},
-		CapAdd:  []string{"NET_ADMIN"},
-		Devices: []string{"/dev/net/tun"},
+		Devices:  []string{"/dev/net/tun"},
 		Networks: []string{"darkpipe"},
 		Deploy: &ComposeDeploy{
 			Resources: &ComposeResources{
@@ -46,10 +67,11 @@ func cloudRelayService(cfg *config.Config) *ComposeService {
 			},
 		},
 		HealthCheck: &ComposeHealthCheck{
-			Test:     []string{"CMD", "nc", "-z", "localhost", "25"},
-			Interval: "30s",
-			Timeout:  "10s",
-			Retries:  3,
+			Test:        []string{"CMD", "nc", "-z", "localhost", "25"},
+			Interval:    "30s",
+			Timeout:     "5s",
+			Retries:     3,
+			StartPeriod: "15s",
 		},
 	}
 }
@@ -57,17 +79,25 @@ func cloudRelayService(cfg *config.Config) *ComposeService {
 // stalwartService returns the Stalwart mail server service configuration
 func stalwartService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
-		Image:         "ghcr.io/The-Artificer-of-Ciphers-LLC/darkpipe/home-stalwart:${VERSION:-latest}",
+		Image:         ghcrOwner + "/home-stalwart:${VERSION:-latest}",
+		Profiles:      []string{"home-device"},
 		ContainerName: "stalwart",
 		Restart:       "unless-stopped",
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		CapAdd:        []string{"NET_BIND_SERVICE"},
+		ReadOnly:      true,
+		Tmpfs:         []string{"/tmp", "/run"},
 		Ports:         []string{"25:25", "587:587", "993:993", "8081:8080"}, // host 8081: host 8080 is used by webmail
 		Environment: map[string]string{
-			"MAIL_DOMAIN":        cfg.MailDomain,
-			"MAIL_HOSTNAME":      cfg.RelayHostname,
-			"ADMIN_EMAIL":        cfg.AdminEmail,
+			"MAIL_DOMAIN":         cfg.MailDomain,
+			"MAIL_HOSTNAME":       "mail." + cfg.MailDomain,
+			"ADMIN_EMAIL":         cfg.AdminEmail,
 			"ADMIN_PASSWORD_FILE": "/run/secrets/admin_password",
 		},
 		Volumes: []string{
+			"./stalwart/config.toml:/opt/stalwart-mail/etc/config.toml:ro",
+			"./stalwart/setup-users.sh:/opt/stalwart-mail/setup-users.sh:ro",
 			"mail-data:/opt/stalwart-mail/data",
 		},
 		Secrets:  []string{"admin_password"},
@@ -91,15 +121,23 @@ func stalwartService(cfg *config.Config) *ComposeService {
 // maddyService returns the Maddy mail server service configuration
 func maddyService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
-		Image:         "ghcr.io/The-Artificer-of-Ciphers-LLC/darkpipe/home-maddy:${VERSION:-latest}",
+		Image:         ghcrOwner + "/home-maddy:${VERSION:-latest}",
+		Profiles:      []string{"home-device"},
 		ContainerName: "maddy",
 		Restart:       "unless-stopped",
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		CapAdd:        []string{"NET_BIND_SERVICE"},
+		ReadOnly:      true,
+		Tmpfs:         []string{"/tmp", "/run"},
 		Ports:         []string{"25:25", "587:587", "993:993"},
 		Environment: map[string]string{
 			"MAIL_DOMAIN":   cfg.MailDomain,
-			"MAIL_HOSTNAME": cfg.RelayHostname,
+			"MAIL_HOSTNAME": "mail." + cfg.MailDomain,
 		},
 		Volumes: []string{
+			"./maddy/maddy.conf:/data/maddy.conf:ro",
+			"./maddy/setup-users.sh:/data/setup-users.sh:ro",
 			"mail-data:/data",
 		},
 		Networks: []string{"darkpipe"},
@@ -122,19 +160,45 @@ func maddyService(cfg *config.Config) *ComposeService {
 // postfixDovecotService returns the Postfix+Dovecot mail server service configuration
 func postfixDovecotService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
-		Image:         "ghcr.io/The-Artificer-of-Ciphers-LLC/darkpipe/home-postfix-dovecot:${VERSION:-latest}",
+		Image:         ghcrOwner + "/home-postfix-dovecot:${VERSION:-latest}",
+		Profiles:      []string{"home-device"},
 		ContainerName: "postfix-dovecot",
 		Restart:       "unless-stopped",
-		Ports:         []string{"25:25", "587:587", "993:993"},
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		CapAdd: []string{
+			"NET_BIND_SERVICE",
+			"DAC_OVERRIDE",
+			"CHOWN",
+			"SETGID",
+			"SETUID",
+			"KILL",
+		},
+		ReadOnly: true,
+		Tmpfs: []string{
+			"/tmp",
+			"/run",
+			"/var/spool/postfix",
+			"/var/lib/postfix",
+			"/etc/postfix",
+			"/etc/dovecot",
+			"/etc/ssl/mail",
+		},
+		Ports: []string{"25:25", "587:587", "993:993"},
 		Environment: map[string]string{
-			"MAIL_DOMAIN":   cfg.MailDomain,
-			"MAIL_HOSTNAME": cfg.RelayHostname,
-			"ADMIN_EMAIL":   cfg.AdminEmail,
+			"MAIL_DOMAIN":         cfg.MailDomain,
+			"MAIL_HOSTNAME":       "mail." + cfg.MailDomain,
+			"ADMIN_EMAIL":         cfg.AdminEmail,
+			"ADMIN_PASSWORD_FILE": "/run/secrets/admin_password",
 		},
 		Volumes: []string{
+			"./postfix-dovecot/postfix/vmailbox:/etc/darkpipe-config/vmailbox:ro",
+			"./postfix-dovecot/postfix/virtual:/etc/darkpipe-config/virtual:ro",
+			"./postfix-dovecot/dovecot/users:/etc/darkpipe-config/dovecot-users:ro",
 			"mail-data:/var/mail/vhosts",
 			"mail-config:/etc/postfix-dovecot",
 		},
+		Secrets:  []string{"admin_password"},
 		Networks: []string{"darkpipe"},
 		Deploy: &ComposeDeploy{
 			Resources: &ComposeResources{
@@ -156,14 +220,20 @@ func postfixDovecotService(cfg *config.Config) *ComposeService {
 func roundcubeService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
 		Image:         "roundcube/roundcubemail:1.6.13",
+		Profiles:      []string{"home-device"},
 		ContainerName: "roundcube",
 		Restart:       "unless-stopped",
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		ReadOnly:      true,
+		Tmpfs:         []string{"/tmp", "/run", "/var/tmp"},
 		Ports:         []string{"8080:80"},
 		Environment: map[string]string{
 			"ROUNDCUBEMAIL_DB_TYPE":             "sqlite",
 			"ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE": "25M",
 		},
 		Volumes: []string{
+			"./webmail/roundcube/config.inc.php:/var/roundcube/config/config.inc.php:ro",
 			"roundcube-data:/var/roundcube/db",
 		},
 		ExtraHosts: []string{"mail-server:host-gateway"},
@@ -176,7 +246,7 @@ func roundcubeService(cfg *config.Config) *ComposeService {
 			},
 		},
 		HealthCheck: &ComposeHealthCheck{
-			Test:     []string{"CMD", "curl", "-f", "http://localhost/", "||", "exit", "1"},
+			Test:     []string{"CMD-SHELL", "curl -f http://localhost/ || exit 1"},
 			Interval: "30s",
 			Timeout:  "10s",
 			Retries:  3,
@@ -188,8 +258,13 @@ func roundcubeService(cfg *config.Config) *ComposeService {
 func snappymailService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
 		Image:         "djmaze/snappymail:2.38.2",
+		Profiles:      []string{"home-device"},
 		ContainerName: "snappymail",
 		Restart:       "unless-stopped",
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		ReadOnly:      true,
+		Tmpfs:         []string{"/tmp", "/run"},
 		Ports:         []string{"8080:8888"},
 		Environment: map[string]string{
 			"UPLOAD_MAX_SIZE": "25M",
@@ -198,6 +273,7 @@ func snappymailService(cfg *config.Config) *ComposeService {
 		},
 		Volumes: []string{
 			"snappymail-data:/var/lib/snappymail",
+			"./webmail/snappymail/domains/default.json:/var/lib/snappymail/data/_data_/_default_/domains/default.json:ro",
 		},
 		ExtraHosts: []string{"mail-server:host-gateway"},
 		Networks:   []string{"darkpipe"},
@@ -209,7 +285,7 @@ func snappymailService(cfg *config.Config) *ComposeService {
 			},
 		},
 		HealthCheck: &ComposeHealthCheck{
-			Test:     []string{"CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8888/", "||", "exit", "1"},
+			Test:     []string{"CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8888/ || exit 1"},
 			Interval: "30s",
 			Timeout:  "10s",
 			Retries:  3,
@@ -221,10 +297,22 @@ func snappymailService(cfg *config.Config) *ComposeService {
 func radicaleService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
 		Image:         "tomsquest/docker-radicale:3.6.0",
+		Profiles:      []string{"home-device"},
 		ContainerName: "radicale",
 		Restart:       "unless-stopped",
+		Init:          true,
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		ReadOnly:      true,
+		Tmpfs:         []string{"/tmp"},
 		Ports:         []string{"5232:5232"},
+		Environment: map[string]string{
+			"RADICALE_CONFIG": "/config/config",
+		},
 		Volumes: []string{
+			"./caldav-carddav/radicale/config:/config:ro",
+			"./caldav-carddav/radicale/rights:/etc/radicale/rights:ro",
+			"./caldav-carddav/radicale/users:/data/users:ro",
 			"radicale-data:/data/collections",
 		},
 		Networks: []string{"darkpipe"},
@@ -236,7 +324,7 @@ func radicaleService(cfg *config.Config) *ComposeService {
 			},
 		},
 		HealthCheck: &ComposeHealthCheck{
-			Test:     []string{"CMD", "curl", "-f", "http://localhost:5232/.web/", "||", "exit", "1"},
+			Test:     []string{"CMD-SHELL", "curl -f http://localhost:5232/.web/ || exit 1"},
 			Interval: "30s",
 			Timeout:  "10s",
 			Retries:  3,
@@ -248,11 +336,22 @@ func radicaleService(cfg *config.Config) *ComposeService {
 func rspamdService() *ComposeService {
 	return &ComposeService{
 		Image:         "rspamd/rspamd:latest",
+		Profiles:      []string{"home-device"},
 		ContainerName: "rspamd",
 		Restart:       "unless-stopped",
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		ReadOnly:      true,
+		Tmpfs:         []string{"/tmp", "/run"},
 		Ports:         []string{"11334:11334"},
+		Environment: map[string]string{
+			"DKIM_SELECTOR": "${DKIM_SELECTOR:-darkpipe}",
+		},
 		Volumes: []string{
+			"./spam-filter/rspamd/local.d:/etc/rspamd/local.d:ro",
+			"./spam-filter/rspamd/override.d:/etc/rspamd/override.d:ro",
 			"rspamd-data:/var/lib/rspamd",
+			"./spam-filter/rspamd/dkim-keys:/var/lib/rspamd/dkim:ro",
 		},
 		DependsOn: []string{"redis"},
 		Networks:  []string{"darkpipe"},
@@ -276,9 +375,16 @@ func rspamdService() *ComposeService {
 func redisService() *ComposeService {
 	return &ComposeService{
 		Image:         "redis:alpine",
+		Profiles:      []string{"home-device"},
 		ContainerName: "redis",
 		Restart:       "unless-stopped",
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		ReadOnly:      true,
+		Tmpfs:         []string{"/tmp"},
+		Command:       []string{"redis-server", "/usr/local/etc/redis/redis.conf"},
 		Volumes: []string{
+			"./spam-filter/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro",
 			"redis-data:/data",
 		},
 		Networks: []string{"darkpipe"},
@@ -302,15 +408,26 @@ func redisService() *ComposeService {
 func caddyService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
 		Image:         "caddy:2-alpine",
+		Profiles:      []string{"cloud-relay"},
 		ContainerName: "caddy",
 		Restart:       "unless-stopped",
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		CapAdd:        []string{"NET_BIND_SERVICE"},
+		ReadOnly:      true,
+		Tmpfs:         []string{"/tmp", "/run"},
 		Ports:         []string{"80:80", "443:443", "443:443/udp"},
 		Environment: map[string]string{
-			"WEBMAIL_DOMAINS": "mail." + cfg.MailDomain,
+			"HOME_DEVICE_IP":       "${HOME_DEVICE_IP:-10.8.0.2}",
+			"WEBMAIL_DOMAINS":      "mail." + cfg.MailDomain,
+			"AUTOCONFIG_DOMAINS":   "autoconfig." + cfg.MailDomain,
+			"AUTODISCOVER_DOMAINS": "autodiscover." + cfg.MailDomain,
 		},
 		Volumes: []string{
+			"./caddy/Caddyfile:/etc/caddy/Caddyfile:ro",
 			"caddy-data:/data",
 			"caddy-config:/config",
+			"caddy-logs:/var/log/caddy",
 		},
 		Networks: []string{"darkpipe"},
 		Deploy: &ComposeDeploy{
@@ -321,10 +438,63 @@ func caddyService(cfg *config.Config) *ComposeService {
 			},
 		},
 		HealthCheck: &ComposeHealthCheck{
-			Test:     []string{"CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:2019/config/", "||", "exit", "1"},
+			Test:     []string{"CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:2019/config/ || exit 1"},
 			Interval: "30s",
 			Timeout:  "10s",
 			Retries:  3,
+		},
+	}
+}
+
+// profileServerService returns the device onboarding profile server service configuration
+func profileServerService(cfg *config.Config) *ComposeService {
+	return &ComposeService{
+		Image:         ghcrOwner + "/home-profile-server:${VERSION:-latest}",
+		Profiles:      []string{"home-device"},
+		ContainerName: "profile-server",
+		Restart:       "unless-stopped",
+		SecurityOpt:   []string{"no-new-privileges:true"},
+		CapDrop:       []string{"ALL"},
+		ReadOnly:      true,
+		Tmpfs:         []string{"/tmp"},
+		Ports:         []string{"8090:8090"},
+		Environment: map[string]string{
+			"PROFILE_SERVER_PORT":     "8090",
+			"MAIL_DOMAIN":             cfg.MailDomain,
+			"MAIL_HOSTNAME":           "mail." + cfg.MailDomain,
+			"MAIL_SERVER_TYPE":        cfg.MailServer,
+			"CALDAV_URL":              "${CALDAV_URL:-}",
+			"CARDDAV_URL":             "${CARDDAV_URL:-}",
+			"ADMIN_USER":              cfg.AdminEmail,
+			"ADMIN_PASSWORD_FILE":     "/run/secrets/admin_password",
+			"STALWART_ADMIN_USER":     cfg.AdminEmail,
+			"STALWART_ADMIN_PASSWORD": "${ADMIN_PASSWORD:-changeme}",
+			"MONITOR_ALERT_EMAIL":     "${MONITOR_ALERT_EMAIL:-}",
+			"MONITOR_WEBHOOK_URL":     "${MONITOR_WEBHOOK_URL:-}",
+			"MONITOR_HEALTHCHECK_URL": "${MONITOR_HEALTHCHECK_URL:-}",
+			"MONITOR_CLI_ALERT_PATH":  "/data/monitoring/cli-alerts.json",
+			"MONITOR_LOG_PATH":        "/var/log/mail.log",
+			"MONITOR_CERT_PATHS":      "${MONITOR_CERT_PATHS:-}",
+		},
+		Volumes: []string{
+			"profile-data:/data",
+			"monitoring-data:/data/monitoring",
+		},
+		Secrets:  []string{"admin_password"},
+		Networks: []string{"darkpipe"},
+		Deploy: &ComposeDeploy{
+			Resources: &ComposeResources{
+				Limits: &ComposeResourceLimits{
+					Memory: "64M",
+				},
+			},
+		},
+		HealthCheck: &ComposeHealthCheck{
+			Test:        []string{"CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8090/health/live || exit 1"},
+			Interval:    "30s",
+			Timeout:     "5s",
+			Retries:     3,
+			StartPeriod: "10s",
 		},
 	}
 }

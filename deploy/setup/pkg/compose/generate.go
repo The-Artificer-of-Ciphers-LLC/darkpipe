@@ -54,9 +54,10 @@ func Generate(cfg *config.Config, outputPath string) error {
 		}
 	}
 
-	// Always include spam filtering services
+	// Always include spam filtering and profile server services
 	compose.Services["rspamd"] = rspamdService()
 	compose.Services["redis"] = redisService()
+	compose.Services["profile-server"] = profileServerService(cfg)
 
 	// Networks
 	compose.Networks["darkpipe"] = &ComposeNetwork{
@@ -70,6 +71,8 @@ func Generate(cfg *config.Config, outputPath string) error {
 	compose.Volumes["mail-data"] = &ComposeVolume{Driver: "local"}
 	compose.Volumes["rspamd-data"] = &ComposeVolume{Driver: "local"}
 	compose.Volumes["redis-data"] = &ComposeVolume{Driver: "local"}
+	compose.Volumes["profile-data"] = &ComposeVolume{Driver: "local"}
+	compose.Volumes["monitoring-data"] = &ComposeVolume{Driver: "local"}
 
 	if cfg.MailServer == "postfix-dovecot" {
 		compose.Volumes["mail-config"] = &ComposeVolume{Driver: "local"}
@@ -90,6 +93,7 @@ func Generate(cfg *config.Config, outputPath string) error {
 	if cfg.Webmail != "none" || cfg.Calendar == "radicale" {
 		compose.Volumes["caddy-data"] = &ComposeVolume{Driver: "local"}
 		compose.Volumes["caddy-config"] = &ComposeVolume{Driver: "local"}
+		compose.Volumes["caddy-logs"] = &ComposeVolume{Driver: "local"}
 	}
 
 	// Docker secrets

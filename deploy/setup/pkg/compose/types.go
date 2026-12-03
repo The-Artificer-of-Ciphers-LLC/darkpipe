@@ -19,13 +19,19 @@ type ComposeService struct {
 	Build         *ComposeBuild          `yaml:"build,omitempty"`
 	ContainerName string                 `yaml:"container_name,omitempty"`
 	Restart       string                 `yaml:"restart,omitempty"`
+	Init          bool                   `yaml:"init,omitempty"`
+	SecurityOpt   []string               `yaml:"security_opt,omitempty"`
+	CapDrop       []string               `yaml:"cap_drop,omitempty"`
+	CapAdd        []string               `yaml:"cap_add,omitempty"`
+	ReadOnly      bool                   `yaml:"read_only,omitempty"`
+	Tmpfs         []string               `yaml:"tmpfs,omitempty"`
+	Command       []string               `yaml:"command,omitempty"`
 	Ports         []string               `yaml:"ports,omitempty"`
 	Environment   map[string]string      `yaml:"environment,omitempty"`
 	Volumes       []string               `yaml:"volumes,omitempty"`
 	Networks      []string               `yaml:"networks,omitempty"`
 	DependsOn     []string               `yaml:"depends_on,omitempty"`
 	Secrets       []string               `yaml:"secrets,omitempty"`
-	CapAdd        []string               `yaml:"cap_add,omitempty"`
 	Devices       []string               `yaml:"devices,omitempty"`
 	ExtraHosts    []string               `yaml:"extra_hosts,omitempty"`
 	HealthCheck   *ComposeHealthCheck    `yaml:"healthcheck,omitempty"`
@@ -41,10 +47,11 @@ type ComposeBuild struct {
 
 // ComposeHealthCheck represents health check configuration
 type ComposeHealthCheck struct {
-	Test     []string `yaml:"test"`
-	Interval string   `yaml:"interval"`
-	Timeout  string   `yaml:"timeout"`
-	Retries  int      `yaml:"retries"`
+	Test        []string `yaml:"test"`
+	Interval    string   `yaml:"interval"`
+	Timeout     string   `yaml:"timeout"`
+	Retries     int      `yaml:"retries"`
+	StartPeriod string   `yaml:"start_period,omitempty"`
 }
 
 // ComposeDeploy represents deployment configuration
