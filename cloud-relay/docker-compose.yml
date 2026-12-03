@@ -28,6 +28,8 @@ services:
       WEBMAIL_DOMAINS: mail.${RELAY_DOMAIN:-example.com}
       AUTOCONFIG_DOMAINS: autoconfig.${RELAY_DOMAIN:-example.com}
       AUTODISCOVER_DOMAINS: autodiscover.${RELAY_DOMAIN:-example.com}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
     networks:
       - darkpipe
     deploy:
@@ -69,13 +71,13 @@ services:
       - "25:25"
     environment:
       # Postfix configuration
-      RELAY_HOSTNAME: relay.example.com
-      RELAY_DOMAIN: example.com
+      RELAY_HOSTNAME: ${RELAY_HOSTNAME:-relay.example.com}
+      RELAY_DOMAIN: ${RELAY_DOMAIN:-example.com}
 
       # Go relay daemon configuration
       RELAY_LISTEN_ADDR: 127.0.0.1:10025
-      RELAY_TRANSPORT: wireguard
-      RELAY_HOME_ADDR: 10.8.0.2:25
+      RELAY_TRANSPORT: ${RELAY_TRANSPORT:-wireguard}
+      RELAY_HOME_ADDR: ${RELAY_HOME_ADDR:-10.8.0.2:25}
 
       # mTLS transport (if RELAY_TRANSPORT=mtls)
       # RELAY_CA_CERT: /certs/ca.crt

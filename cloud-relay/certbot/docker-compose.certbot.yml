@@ -12,6 +12,7 @@ services:
     tmpfs:
       - /tmp
       - /run
+      - /var/log/letsencrypt
     volumes:
       - certbot-etc:/etc/letsencrypt
       - certbot-var:/var/lib/letsencrypt

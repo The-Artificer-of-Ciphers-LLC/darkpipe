@@ -126,6 +126,8 @@ RELAY_HOSTNAME=relay.example.com
 RELAY_DOMAIN=example.com
 RELAY_HOME_ADDR=10.8.0.2:25
 HOME_DEVICE_IP=10.8.0.2
+ADMIN_USER=admin
+ADMIN_PASSWORD_HASH=<bcrypt-hash>    # generate with: docker run --rm caddy:2-alpine caddy hash-password
 ```
 
 **In `home-device/.env`**, set:
@@ -210,7 +212,7 @@ cd darkpipe/cloud-relay
 docker compose up -d relay
 # The certbot sidecar (separate compose file) obtains the Let's Encrypt cert
 docker compose -f docker-compose.yml -f certbot/docker-compose.certbot.yml up -d certbot
-docker compose logs certbot | tail   # expect "Certificate obtained successfully"
+docker compose -f docker-compose.yml -f certbot/docker-compose.certbot.yml logs certbot | tail   # expect "Certificate obtained successfully"
 # Then caddy, which serves webmail through the tunnel
 docker compose up -d caddy
 docker compose ps
