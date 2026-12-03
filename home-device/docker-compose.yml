@@ -183,6 +183,10 @@ services:
       - /tmp
       - /run
       - /var/tmp
+      - /var/www/html/temp
+      - /var/www/html/logs
+      - /var/log/apache2
+      - /var/lock/apache2
     ports:
       - "8080:80"    # Caddy reverse proxy connects here
     volumes:
@@ -191,6 +195,7 @@ services:
     environment:
       - ROUNDCUBEMAIL_DB_TYPE=sqlite
       - ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE=25M
+      - ROUNDCUBEMAIL_DES_KEY=${ROUNDCUBEMAIL_DES_KEY:-CHANGE_THIS_24CHAR_KEY!!}
     extra_hosts:
       - "mail-server:host-gateway"
     networks:

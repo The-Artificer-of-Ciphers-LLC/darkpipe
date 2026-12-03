@@ -50,10 +50,14 @@ $config['max_message_size'] = '25M';
 $config['plugins'] = array(
     'archive',                         // Archive button
     'zipdownload',                     // Download attachments as zip
-    'managesieve',                     // Sieve filter management (if server supports)
 );
 
 // Security
 $config['ip_check'] = false;          // Behind reverse proxy, IP changes
 $config['use_https'] = true;          // Force HTTPS (Caddy terminates TLS)
-$config['des_key'] = 'CHANGE_THIS_24CHAR_KEY!';  // 24-char encryption key for session
+$des_key = getenv('ROUNDCUBEMAIL_DES_KEY');
+if (!$des_key || strlen($des_key) !== 24) {
+    error_log('WARNING: ROUNDCUBEMAIL_DES_KEY is not set or not 24 characters; using insecure fallback key');
+    $des_key = 'CHANGE_THIS_24CHAR_KEY!!'; // 24-char fallback (set ROUNDCUBEMAIL_DES_KEY in .env)
+}
+$config['des_key'] = $des_key;         // 24-char encryption key for session

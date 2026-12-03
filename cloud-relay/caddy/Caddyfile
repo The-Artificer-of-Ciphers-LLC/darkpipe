@@ -7,19 +7,28 @@
 	redir /.well-known/caldav /radicale/ 301
 	redir /.well-known/carddav /radicale/ 301
 
-	# For Stalwart (built-in CalDAV/CardDAV), use these instead:
-	# redir /.well-known/caldav / 301
-	# redir /.well-known/carddav / 301
-	# (and remove the handle_path /radicale/* block)
+	# For Stalwart (built-in CalDAV/CardDAV on host port 8081), use these instead
+	# of the Radicale redirects/block below:
+	# redir /.well-known/caldav /dav/ 301
+	# redir /.well-known/carddav /dav/ 301
+	# handle /dav/* {
+	# 	reverse_proxy {$HOME_DEVICE_IP}:8081 {
+	# 		header_up Host {host}
+	# 		header_up X-Real-IP {remote_host}
+	# 		header_up X-Forwarded-For {remote_host}
+	# 		header_up X-Forwarded-Proto {scheme}
+	# 	}
+	# }
 
 	# CalDAV/CardDAV reverse proxy to home device Radicale
-	# Note: Remove this block when using Stalwart (built-in CalDAV/CardDAV on port 8080)
+	# Note: Remove this block when using Stalwart (built-in CalDAV/CardDAV on port 8081)
 	handle_path /radicale/* {
 		reverse_proxy {$HOME_DEVICE_IP}:5232 {
 			header_up Host {host}
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Forwarded-Proto {scheme}
+			header_up X-Script-Name /radicale
 		}
 	}
 
@@ -40,6 +49,19 @@
 
 	# QR code generation (authenticated, for webmail iframe)
 	handle /qr/* {
+		reverse_proxy {$HOME_DEVICE_IP}:8090
+	}
+
+	# Device setup wizard and static assets
+	handle /devices {
+		reverse_proxy {$HOME_DEVICE_IP}:8090
+	}
+
+	handle /devices/* {
+		reverse_proxy {$HOME_DEVICE_IP}:8090
+	}
+
+	handle /static/* {
 		reverse_proxy {$HOME_DEVICE_IP}:8090
 	}
 
