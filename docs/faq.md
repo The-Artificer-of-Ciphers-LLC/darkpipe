@@ -378,7 +378,7 @@ Depends on your mail server:
    docker compose ps
    ```
 
-**Configuration migrations:** Setup wizard handles config migrations if needed. Re-run wizard with `--migrate-config` flag if prompted in release notes.
+**Configuration migrations:** Setup wizard handles config migrations if needed — re-run `darkpipe-setup setup` in the directory containing `.darkpipe.yml` to upgrade your configuration.
 
 **Downtime:** Typically < 30 seconds for image pull and container restart.
 
