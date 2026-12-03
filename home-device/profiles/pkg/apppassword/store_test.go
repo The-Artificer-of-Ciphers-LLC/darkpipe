@@ -121,10 +121,7 @@ func TestStalwartStoreLifecycle(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	if created.ID == "" {
-		t.Fatal("expected non-empty deterministic ID")
-	}
-	if created.ID != deterministicSecretID("alice@example.com", created.HashedPassword) {
-		t.Fatalf("expected deterministic ID, got %q", created.ID)
+		t.Fatal("expected non-empty ID")
 	}
 	if strings.HasPrefix(created.HashedPassword, "$app$") {
 		t.Fatalf("unexpected $app$ prefix in hash: %s", created.HashedPassword)

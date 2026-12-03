@@ -5,7 +5,6 @@ package apppassword
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const defaultStalwartMetadataPath = "/data/stalwart-app-passwords.json"
@@ -67,13 +68,6 @@ func NewStalwartStore() *StalwartStore {
 		Client:        &http.Client{Timeout: 10 * time.Second},
 		records:       make(map[string]AppPassword),
 	}
-}
-
-// deterministicSecretID derives a stable, revocable ID from the principal email and secret hash.
-func deterministicSecretID(email, hash string) string {
-	sum := sha256.Sum256([]byte(email + "\x00" + hash))
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
 func (s *StalwartStore) principalURL(email string) string {
@@ -239,7 +233,7 @@ func (s *StalwartStore) Create(email, deviceName, plainPassword string) (*AppPas
 	}
 
 	appPassword := &AppPassword{
-		ID:             deterministicSecretID(email, hash),
+		ID:             uuid.New().String(),
 		Email:          email,
 		DeviceName:     deviceName,
 		HashedPassword: hash,
