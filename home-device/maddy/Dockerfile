@@ -7,6 +7,8 @@ FROM foxcpp/maddy:0.8.2
 
 # Declare after FROM for use in LABEL instructions
 ARG VERSION=dev
+ARG WEBMAIL=snappymail
+ARG CALENDAR=builtin
 
 # Install openssl for self-signed TLS certificate generation on startup
 RUN apk add --no-cache openssl
@@ -21,10 +23,12 @@ COPY home-device/maddy/entrypoint-wrapper.sh /entrypoint-wrapper.sh
 RUN chmod +x /entrypoint-wrapper.sh
 
 # OCI labels for container metadata
-LABEL org.opencontainers.image.source=https://github.com/trek-e/darkpipe
+LABEL org.opencontainers.image.source=https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe
 LABEL org.opencontainers.image.version=${VERSION}
 LABEL org.opencontainers.image.description="DarkPipe Home Device - Maddy Mail Server"
 LABEL org.opencontainers.image.licenses=AGPL-3.0
+LABEL org.darkpipe.webmail="${WEBMAIL}"
+LABEL org.darkpipe.calendar="${CALENDAR}"
 
 # Expose mail server ports
 EXPOSE 25 587 993

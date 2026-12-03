@@ -29,6 +29,8 @@ RUN cd home-device/profiles && \
 # Stage 2: Runtime
 FROM alpine:3.21
 
+ARG VERSION=dev
+
 # Add ca-certificates for HTTPS requests and create nonroot user
 RUN apk add --no-cache ca-certificates wget && \
     adduser -D -u 10001 nonroot
@@ -43,7 +45,8 @@ COPY --from=builder /build/home-device/profiles/cmd/profile-server/templates /ap
 COPY --from=builder /build/home-device/profiles/cmd/profile-server/static /app/static
 
 # OCI labels
-LABEL org.opencontainers.image.source="https://github.com/trek-e/darkpipe"
+LABEL org.opencontainers.image.source="https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe"
+LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.description="DarkPipe Profile Server - Device onboarding and profile generation"
 LABEL org.opencontainers.image.licenses="AGPL-3.0"
 
