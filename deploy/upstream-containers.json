@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "containers": {
+    "alpine": {
+      "image": "alpine:latest",
+      "docker_hub_repo": "library/alpine",
+      "tag": "latest",
+      "github_repo": null,
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "cloud-relay/Dockerfile",
+        "home-device/postfix-dovecot/Dockerfile",
+        "home-device/profiles/Dockerfile"
+      ],
+      "last_validated_version": "3.24.4",
+      "last_validated_at": "2026-12-03"
+    },
+    "golang": {
+      "image": "golang:1.26-alpine",
+      "docker_hub_repo": "library/golang",
+      "tag": "1.26-alpine",
+      "github_repo": null,
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "cloud-relay/Dockerfile",
+        "home-device/profiles/Dockerfile"
+      ],
+      "last_validated_version": "1.26-alpine",
+      "last_validated_at": "2026-12-03"
+    },
+    "stalwart": {
+      "image": "stalwartlabs/stalwart:latest",
+      "docker_hub_repo": "stalwartlabs/stalwart",
+      "tag": "latest",
+      "github_repo": "stalwartlabs/stalwart",
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "home-device/stalwart/Dockerfile",
+        "home-device/docker-compose.yml"
+      ],
+      "last_validated_version": "v1.2.2",
+      "last_validated_at": "2026-12-03"
+    },
+    "maddy": {
+      "image": "foxcpp/maddy:latest",
+      "docker_hub_repo": "foxcpp/maddy",
+      "tag": "latest",
+      "github_repo": "foxcpp/maddy",
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "home-device/maddy/Dockerfile"
+      ],
+      "last_validated_version": "v0.9.8",
+      "last_validated_at": "2026-12-03"
+    },
+    "roundcube": {
+      "image": "roundcube/roundcubemail:latest",
+      "docker_hub_repo": "roundcube/roundcubemail",
+      "tag": "latest",
+      "github_repo": "roundcube/roundcubemail",
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "home-device/docker-compose.yml",
+        "deploy/setup/pkg/compose/templates.go",
+        "deploy/templates/truenas-scale/app.yaml"
+      ],
+      "last_validated_version": "1.7.7",
+      "last_validated_at": "2026-12-03"
+    },
+    "snappymail": {
+      "image": "djmaze/snappymail:latest",
+      "docker_hub_repo": "djmaze/snappymail",
+      "tag": "latest",
+      "github_repo": "the-djmaze/snappymail",
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "home-device/docker-compose.yml",
+        "deploy/setup/pkg/compose/templates.go",
+        "deploy/templates/truenas-scale/app.yaml"
+      ],
+      "last_validated_version": "v3.2.1",
+      "last_validated_at": "2026-12-03"
+    },
+    "radicale": {
+      "image": "tomsquest/docker-radicale:latest",
+      "docker_hub_repo": "tomsquest/docker-radicale",
+      "tag": "latest",
+      "github_repo": "tomsquest/docker-radicale",
+      "changelog_github_repo": "Kozea/Radicale",
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "home-device/docker-compose.yml",
+        "deploy/setup/pkg/compose/templates.go",
+        "deploy/templates/truenas-scale/app.yaml"
+      ],
+      "last_validated_version": "3.9.2.0",
+      "last_validated_at": "2026-12-03"
+    },
+    "rspamd": {
+      "image": "rspamd/rspamd:latest",
+      "docker_hub_repo": "rspamd/rspamd",
+      "tag": "latest",
+      "github_repo": "rspamd/rspamd",
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "home-device/docker-compose.yml",
+        "deploy/setup/pkg/compose/templates.go",
+        "deploy/templates/truenas-scale/app.yaml"
+      ],
+      "last_validated_version": "4.3.1",
+      "last_validated_at": "2026-12-03"
+    },
+    "redis": {
+      "image": "redis:alpine",
+      "docker_hub_repo": "library/redis",
+      "tag": "alpine",
+      "github_repo": "redis/redis",
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "home-device/docker-compose.yml",
+        "deploy/setup/pkg/compose/templates.go",
+        "deploy/templates/truenas-scale/app.yaml"
+      ],
+      "last_validated_version": "8.12.0-alpine",
+      "last_validated_at": "2026-12-03"
+    },
+    "caddy": {
+      "image": "caddy:2-alpine",
+      "docker_hub_repo": "library/caddy",
+      "tag": "2-alpine",
+      "github_repo": "caddyserver/caddy",
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "cloud-relay/docker-compose.yml",
+        "deploy/setup/pkg/compose/templates.go",
+        "deploy/templates/truenas-scale/app.yaml",
+        "scripts/apple-containers-start.sh"
+      ],
+      "last_validated_version": "v2.11.9",
+      "last_validated_at": "2026-12-03"
+    },
+    "certbot": {
+      "image": "certbot/certbot:latest",
+      "docker_hub_repo": "certbot/certbot",
+      "tag": "latest",
+      "github_repo": "certbot/certbot",
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "cloud-relay/certbot/docker-compose.certbot.yml"
+      ],
+      "last_validated_version": "v5.10.0",
+      "last_validated_at": "2026-12-03"
+    }
+  }
+}
