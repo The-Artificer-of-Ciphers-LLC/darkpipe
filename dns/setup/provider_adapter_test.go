@@ -3,8 +3,12 @@ package setup
 import (
 	"context"
 	"errors"
+	"go/build"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/darkpipe/darkpipe/dns/config"
 	"github.com/darkpipe/darkpipe/dns/provider"
 )
 
@@ -65,5 +69,108 @@ func TestApplyRecord_UpdateFailureRetryable(t *testing.T) {
 	res := a.ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: "new"})
 	if res.Action != "fail" || res.ReasonCode != "update_failed" || !res.Retryable {
 		t.Fatalf("unexpected result: %+v", res)
+	}
+}
+
+func TestSetupImportsProviderPackages(t *testing.T) {
+	pkg, err := build.ImportDir(".", 0)
+	if err != nil {
+		t.Fatalf("failed to inspect setup package imports: %v", err)
+	}
+	for _, want := range []string{
+		"github.com/darkpipe/darkpipe/dns/provider/cloudflare",
+		"github.com/darkpipe/darkpipe/dns/provider/route53",
+	} {
+		if !slices.Contains(pkg.Imports, want) {
+			t.Fatalf("expected setup package to import %s for provider init() registration, got %v", want, pkg.Imports)
+		}
+	}
+}
+
+func TestNewProviderAdapter_UnknownProviderReturnsManualGuide(t *testing.T) {
+	orig := newProviderFromDetection
+	t.Cleanup(func() { newProviderFromDetection = orig })
+
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "detector unknown message",
+			err:  errors.New("DNS provider could not be detected for domain example.com. Please add DNS records manually using the generated guide"),
+		},
+		{
+			name: "manual DNS guide message",
+			err:  errors.New("manual DNS guide required"),
+		},
+		{
+			name: "typed manual guide error",
+			err:  ErrManualGuideRequired{Provider: "unknown", Domain: "example.com"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			newProviderFromDetection = func(ctx context.Context, domain string, cfg *config.DNSConfig) (provider.DNSProvider, error) {
+				return nil, tc.err
+			}
+			_, err := NewProviderAdapter(context.Background(), "example.com")
+			var manualErr ErrManualGuideRequired
+			if !errors.As(err, &manualErr) {
+				t.Fatalf("expected ErrManualGuideRequired, got %v", err)
+			}
+			if manualErr.Domain != "example.com" {
+				t.Fatalf("expected domain example.com, got %q", manualErr.Domain)
+			}
+		})
+	}
+}
+
+func TestNewProviderAdapter_PreservesNonManualErrors(t *testing.T) {
+	orig := newProviderFromDetection
+	t.Cleanup(func() { newProviderFromDetection = orig })
+
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "missing cloudflare token",
+			err:  errors.New("CLOUDFLARE_API_TOKEN environment variable is required for Cloudflare DNS provider"),
+		},
+		{
+			name: "aws config error",
+			err:  errors.New("failed to load AWS config: no credentials"),
+		},
+		{
+			name: "dns detection error",
+			err:  errors.New("failed to detect DNS provider: i/o timeout"),
+		},
+		{
+			name: "unregistered provider error",
+			err:  errors.New("provider cloudflare detected but not registered (import the provider package to register it)"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			newProviderFromDetection = func(ctx context.Context, domain string, cfg *config.DNSConfig) (provider.DNSProvider, error) {
+				return nil, tc.err
+			}
+			_, err := NewProviderAdapter(context.Background(), "example.com")
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			var manualErr ErrManualGuideRequired
+			if errors.As(err, &manualErr) {
+				t.Fatalf("did not expect ErrManualGuideRequired, got %v", err)
+			}
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("expected wrapped error %v, got %v", tc.err, err)
+			}
+			if !strings.Contains(err.Error(), "example.com") {
+				t.Fatalf("expected domain context in error, got %v", err)
+			}
+		})
 	}
 }
