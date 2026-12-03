@@ -183,6 +183,8 @@ RELAY_HOSTNAME=relay.example.com     # must match your PTR record
 RELAY_DOMAIN=example.com
 RELAY_HOME_ADDR=10.8.0.2:25          # home device on the tunnel
 HOME_DEVICE_IP=10.8.0.2
+ADMIN_USER=admin                     # Caddy Basic Auth user for /status and /health/*
+ADMIN_PASSWORD_HASH=<bcrypt-hash>    # generate with: docker run --rm caddy:2-alpine caddy hash-password
 ```
 
 **home-device/.env**
@@ -326,7 +328,7 @@ docker compose up -d relay
 
 # 2. Run the certbot sidecar (set CERTBOT_EMAIL in .env first)
 docker compose -f docker-compose.yml -f certbot/docker-compose.certbot.yml up -d certbot
-docker compose logs certbot | tail   # expect "Certificate obtained successfully"
+docker compose -f docker-compose.yml -f certbot/docker-compose.certbot.yml logs certbot | tail   # expect "Certificate obtained successfully"
 
 # 3. Then bring up caddy
 docker compose up -d caddy
