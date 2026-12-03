@@ -74,7 +74,11 @@ func (s *Session) Data(r io.Reader) error {
 	ctx := context.Background()
 	if err := s.forwarder.Forward(ctx, s.from, s.to, buf); err != nil {
 		log.Printf("ERROR: forward failed: %v", err)
-		return fmt.Errorf("forward to home device: %w", err)
+		return &smtp.SMTPError{
+			Code:         554,
+			EnhancedCode: smtp.EnhancedCode{5, 7, 1},
+			Message:      fmt.Sprintf("forward to home device: %v", err),
+		}
 	}
 
 	log.Printf("SUCCESS: forwarded message from=%s to=%v", s.logFrom(), s.logTo())

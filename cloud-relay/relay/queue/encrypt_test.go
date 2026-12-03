@@ -179,3 +179,24 @@ func TestLoadOrCreateIdentity_InvalidPath(t *testing.T) {
 		t.Fatal("LoadOrCreateIdentity() succeeded on directory path, expected error")
 	}
 }
+
+func TestLoadOrCreateIdentity_CreatesMissingDir(t *testing.T) {
+	tempDir := t.TempDir()
+	keyPath := filepath.Join(tempDir, "nested", "queue-state", "identity")
+
+	identity, err := LoadOrCreateIdentity(keyPath)
+	if err != nil {
+		t.Fatalf("LoadOrCreateIdentity() error: %v", err)
+	}
+	if identity == nil {
+		t.Fatal("LoadOrCreateIdentity() returned nil identity")
+	}
+
+	info, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatalf("Stat identity file error: %v", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Errorf("Identity file permissions = %o, want 0600", info.Mode().Perm())
+	}
+}

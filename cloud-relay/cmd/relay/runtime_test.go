@@ -157,6 +157,81 @@ func TestNewRelayRuntime_MTLSQueueAndOverflowAssembly(t *testing.T) {
 	if processorCtx == nil || processorCtx.Err() == nil {
 		t.Fatal("processor context was not canceled")
 	}
+	if err := runtime.Close(); err != nil {
+		t.Fatalf("Close() error: %v", err)
+	}
+	if !queuedForwarder.closed {
+		t.Fatal("active queued forwarder was not closed on runtime.Close()")
+	}
+}
+
+func TestNewRelayRuntime_ClosesQueueAndRestoresSnapshot(t *testing.T) {
+	tempDir := t.TempDir()
+	snapshotPath := filepath.Join(tempDir, "queue-state", "snapshot.json")
+	keyPath := filepath.Join(tempDir, "queue-state", "identity")
+
+	// Write a snapshot with an overflow message on disk
+	if err := os.MkdirAll(filepath.Dir(snapshotPath), 0700); err != nil {
+		t.Fatalf("MkdirAll() error: %v", err)
+	}
+	snapJSON := `{
+  "created_at": "2026-12-03T00:00:00Z",
+  "messages": [
+    {
+      "id": "<restored@example.com>",
+      "from": "sender@example.com",
+      "to": ["rcpt@example.com"],
+      "enqueued_at": "2026-12-03T00:00:00Z",
+      "checksum": 12345,
+      "size": 128,
+      "in_overflow": true,
+      "overflow_key": "darkpipe/queue/abc123"
+    }
+  ]
+}`
+	if err := os.WriteFile(snapshotPath, []byte(snapJSON), 0600); err != nil {
+		t.Fatalf("WriteFile(snapshot) error: %v", err)
+	}
+
+	cfg := testRelayConfig()
+	cfg.TransportType = "wireguard"
+	cfg.QueueEnabled = true
+	cfg.QueueKeyPath = keyPath
+	cfg.QueueSnapshotPath = snapshotPath
+
+	var assembledQueue *queue.MessageQueue
+	runtime, err := newRelayRuntimeWithFactories(cfg, relayRuntimeFactories{
+		newWireGuard: func(homeAddr string) forward.Forwarder {
+			return &fakeForwarder{name: "wireguard"}
+		},
+		startProcessor: func(ctx context.Context, q *queue.MessageQueue, transport forward.Forwarder, interval time.Duration) {
+			assembledQueue = q
+		},
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config) relayServer {
+			return &fakeRelayServer{}
+		},
+	})
+	if err != nil {
+		t.Fatalf("newRelayRuntimeWithFactories() error: %v", err)
+	}
+
+	if assembledQueue == nil {
+		t.Fatal("assembledQueue is nil")
+	}
+	if assembledQueue.Len() != 1 {
+		t.Fatalf("assembledQueue.Len() = %d, want 1 restored message", assembledQueue.Len())
+	}
+
+	// Remove snapshot and verify Close() writes a fresh snapshot via MessageQueue.Close()
+	if err := os.Remove(snapshotPath); err != nil {
+		t.Fatalf("Remove(snapshot) error: %v", err)
+	}
+	if err := runtime.Close(); err != nil {
+		t.Fatalf("Close() error: %v", err)
+	}
+	if _, err := os.Stat(snapshotPath); err != nil {
+		t.Fatalf("snapshot not written on runtime.Close(): %v", err)
+	}
 }
 
 func TestNewRelayRuntime_StrictModeWarningsDoNotFailAssembly(t *testing.T) {
