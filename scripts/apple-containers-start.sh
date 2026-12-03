@@ -211,6 +211,8 @@ start_caddy() {
     --network $NETWORK_NAME \
     --memory 128M \
     --read-only \
+    --tmpfs /tmp \
+    --tmpfs /run \
     -p 80:80 \
     -p 443:443 \
     -p 443:443/udp \
@@ -285,6 +287,10 @@ start_relay() {
     --network $NETWORK_NAME \
     --memory 256M \
     --read-only \
+    --tmpfs /etc/postfix \
+    --tmpfs /var/lib/postfix \
+    --tmpfs /tmp \
+    --tmpfs /run \
     -p 25:25 \
     -v $postfix_queue:/var/spool/postfix \
     -v $certbot_etc:/etc/letsencrypt:ro \
@@ -302,7 +308,7 @@ check_readiness() {
   log_info "Running readiness checks (timeout: ${READINESS_TIMEOUT}s)"
 
   if [[ "$DRY_RUN" == true ]]; then
-    log_cmd "curl -sf --max-time 5 http://localhost:2019/config/  # caddy admin API"
+    log_cmd "nc -z localhost 443  # caddy HTTPS port"
     log_cmd "nc -z localhost 25  # relay SMTP port"
     log_pass "Readiness checks (dry-run — skipped)"
     return 0
@@ -310,17 +316,17 @@ check_readiness() {
 
   local deadline=$((SECONDS + READINESS_TIMEOUT))
 
-  # Check Caddy admin API
-  log_info "Waiting for Caddy admin API (localhost:2019)..."
+  # Check Caddy HTTPS port (admin port 2019 is not published outside the container)
+  log_info "Waiting for Caddy HTTPS (localhost:443)..."
   while [[ $SECONDS -lt $deadline ]]; do
-    if curl -sf --max-time 5 http://localhost:2019/config/ > /dev/null 2>&1; then
-      log_pass "Caddy admin API is responding"
+    if nc -z localhost 443 2>/dev/null; then
+      log_pass "Caddy HTTPS port 443 is listening"
       break
     fi
     sleep 2
   done
   if [[ $SECONDS -ge $deadline ]]; then
-    die "Caddy admin API did not respond within ${READINESS_TIMEOUT}s — check 'container logs $CADDY_CONTAINER'" 6
+    die "Caddy HTTPS port 443 did not open within ${READINESS_TIMEOUT}s — check 'container logs $CADDY_CONTAINER'" 6
   fi
 
   # Reset deadline for relay check

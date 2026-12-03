@@ -7,6 +7,47 @@
 # Requires: RELAY_DOMAIN, RELAY_IP, DRY_RUN, VERBOSE (globals from parent script)
 set -euo pipefail
 
+# Portable timeout helper (GNU timeout, macOS gtimeout, perl, or background fallback)
+if ! declare -f _run_with_timeout >/dev/null 2>&1; then
+  _run_with_timeout() {
+    local secs="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+      timeout "$secs" "$@"
+    elif command -v gtimeout >/dev/null 2>&1; then
+      gtimeout "$secs" "$@"
+    elif command -v perl >/dev/null 2>&1; then
+      perl -e '
+        my $t = shift;
+        my $pid = fork();
+        die "fork failed: $!" unless defined $pid;
+        if ($pid == 0) { exec @ARGV; exit 127; }
+        local $SIG{ALRM} = sub { kill "TERM", $pid; select(undef, undef, undef, 0.5); kill "KILL", $pid; exit 124; };
+        alarm($t);
+        waitpid($pid, 0);
+        alarm(0);
+        exit($? >> 8);
+      ' "$secs" "$@"
+    else
+      "$@" &
+      local cmd_pid=$!
+      (
+        sleep "$secs"
+        kill -TERM "$cmd_pid" 2>/dev/null || true
+      ) &
+      local watcher_pid=$!
+      local rc=0
+      wait "$cmd_pid" 2>/dev/null || rc=$?
+      kill "$watcher_pid" 2>/dev/null || true
+      wait "$watcher_pid" 2>/dev/null || true
+      if [[ $rc -eq 143 ]]; then
+        return 124
+      fi
+      return "$rc"
+    fi
+  }
+fi
+
 # --- JSON helpers (local to this section) ---
 _tls_check() {
   local name="$1" status="$2" detail="${3:-}" fix="${4:-}"
@@ -50,7 +91,7 @@ _check_tls_domain() {
   # Fetch certificate via openssl s_client
   local cert_output=""
   local cert_exit=0
-  cert_output="$(echo | timeout 10 openssl s_client \
+  cert_output="$(echo | _run_with_timeout 10 openssl s_client \
     -connect "${connect_host}:${connect_port}" \
     -servername "$fqdn" \
     -verify_return_error \
@@ -80,7 +121,7 @@ _check_tls_domain() {
 
   # Extract the certificate for further checks
   local cert_pem=""
-  cert_pem="$(echo "$cert_output" | sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' | head -30)"
+  cert_pem="$(echo "$cert_output" | sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p')"
 
   if [[ -z "$cert_pem" ]]; then
     checks+=","
@@ -174,13 +215,16 @@ run_tls_validation() {
     return 0
   fi
 
-  # Determine connect host — use RELAY_IP if set, otherwise resolve domain
+  # Determine connect host — use RELAY_IP if set, otherwise resolve relay.<domain> or mail.<domain>
   local connect_host="${RELAY_IP:-}"
   if [[ -z "$connect_host" ]]; then
-    connect_host="$(dig +short "${domain}" A @8.8.8.8 2>/dev/null | head -1)"
+    connect_host="$(dig +short "relay.${domain}" A @8.8.8.8 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
   fi
   if [[ -z "$connect_host" ]]; then
-    connect_host="$domain"
+    connect_host="$(dig +short "mail.${domain}" A @8.8.8.8 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
+  fi
+  if [[ -z "$connect_host" ]]; then
+    connect_host="mail.${domain}"
   fi
 
   local checks=""

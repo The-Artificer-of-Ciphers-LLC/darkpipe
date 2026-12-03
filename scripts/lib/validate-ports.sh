@@ -87,10 +87,13 @@ run_ports_validation() {
 
   # Auto-resolve relay IP if not set
   if [[ -z "$relay_ip" ]]; then
-    relay_ip="$(dig +short "${domain}" A @8.8.8.8 2>/dev/null | head -1)"
+    relay_ip="$(dig +short "relay.${domain}" A @8.8.8.8 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
   fi
   if [[ -z "$relay_ip" ]]; then
-    local skip_msg="Cannot determine relay IP — set RELAY_IP or ensure ${domain} A record exists"
+    relay_ip="$(dig +short "mail.${domain}" A @8.8.8.8 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
+  fi
+  if [[ -z "$relay_ip" ]]; then
+    local skip_msg="Cannot determine relay IP — set RELAY_IP or ensure relay.${domain} / mail.${domain} A record exists"
     local checks=""
     checks+="$(_port_check "port_25_smtp" "skip" "$skip_msg" "Set RELAY_IP environment variable")"
     checks+=","

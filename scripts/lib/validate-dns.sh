@@ -34,9 +34,9 @@ _dns_dry_run_checks() {
   local record_types=("mx" "a" "spf" "dkim" "dmarc" "srv_imaps" "srv_submission" "autoconfig_cname" "autodiscover_cname")
   local descriptions=(
     "MX record points to mail.${RELAY_DOMAIN}"
-    "A record for ${RELAY_DOMAIN} resolves to ${RELAY_IP:-203.0.113.1}"
+    "A records for relay.${RELAY_DOMAIN} and mail.${RELAY_DOMAIN} resolve to ${RELAY_IP:-203.0.113.1}"
     "SPF record contains ip4:${RELAY_IP:-203.0.113.1}"
-    "DKIM record found for selector ${DKIM_SELECTOR:-darkpipe202601}"
+    "DKIM record found for selector ${DKIM_SELECTOR:-darkpipe}"
     "DMARC record found with policy"
     "SRV _imaps._tcp.${RELAY_DOMAIN} -> port 993"
     "SRV _submission._tcp.${RELAY_DOMAIN} -> port 587"
@@ -94,34 +94,63 @@ _check_mx() {
 
 _check_a() {
   local domain="$1"
-  _dig_both "A" "$domain"
-  local result="$_DIG_RESULT_PRIMARY"
+  local relay_host="relay.${domain}"
+  local mail_host="mail.${domain}"
 
-  if [[ -z "$result" ]]; then
-    _dns_check "a" "fail" "No A record found for ${domain} via ${DNS_RESOLVERS[0]}" \
-      "Add A record: ${domain} -> ${RELAY_IP:-<relay-ip>}"
+  _dig_both "A" "$relay_host"
+  local relay_result="$_DIG_RESULT_PRIMARY"
+
+  if [[ -z "$relay_result" ]]; then
+    _dns_check "a" "fail" "No A record found for ${relay_host} via ${DNS_RESOLVERS[0]}" \
+      "Add A record: ${relay_host} -> ${RELAY_IP:-<relay-ip>}"
     return
   fi
 
-  # Check propagation
+  # Check propagation for relay.<domain>
   if [[ "$_DIG_RESULT_PRIMARY" != "$_DIG_RESULT_SECONDARY" ]]; then
     _dns_check "a" "fail" \
-      "A record propagation mismatch: ${DNS_RESOLVERS[0]}=${_DIG_RESULT_PRIMARY} vs ${DNS_RESOLVERS[1]}=${_DIG_RESULT_SECONDARY}" \
+      "A record propagation mismatch for ${relay_host}: ${DNS_RESOLVERS[0]}=${_DIG_RESULT_PRIMARY} vs ${DNS_RESOLVERS[1]}=${_DIG_RESULT_SECONDARY}" \
       "DNS propagation in progress — wait and retry"
     return
   fi
 
-  # If RELAY_IP is set, verify it matches
+  # If RELAY_IP is set, verify relay.<domain> matches
   if [[ -n "${RELAY_IP:-}" ]]; then
-    if [[ "$result" != *"$RELAY_IP"* ]]; then
+    if [[ "$relay_result" != *"$RELAY_IP"* ]]; then
       _dns_check "a" "fail" \
-        "A record ${result} does not match expected RELAY_IP=${RELAY_IP}" \
-        "Update A record to point to ${RELAY_IP}"
+        "A record for ${relay_host} (${relay_result}) does not match expected RELAY_IP=${RELAY_IP}" \
+        "Update A record for ${relay_host} to point to ${RELAY_IP}"
       return
     fi
   fi
 
-  _dns_check "a" "pass" "A: ${domain} -> ${result}" ""
+  # Also verify mail.<domain> resolves to an A record (direct A or via CNAME)
+  _dig_both "A" "$mail_host"
+  local mail_result="$_DIG_RESULT_PRIMARY"
+
+  if [[ -z "$mail_result" ]]; then
+    _dns_check "a" "fail" "No A record found for ${mail_host} via ${DNS_RESOLVERS[0]}" \
+      "Add A or CNAME record: ${mail_host} -> ${RELAY_IP:-<relay-ip>}"
+    return
+  fi
+
+  if [[ "$_DIG_RESULT_PRIMARY" != "$_DIG_RESULT_SECONDARY" ]]; then
+    _dns_check "a" "fail" \
+      "A record propagation mismatch for ${mail_host}: ${DNS_RESOLVERS[0]}=${_DIG_RESULT_PRIMARY} vs ${DNS_RESOLVERS[1]}=${_DIG_RESULT_SECONDARY}" \
+      "DNS propagation in progress — wait and retry"
+    return
+  fi
+
+  if [[ -n "${RELAY_IP:-}" ]]; then
+    if [[ "$mail_result" != *"$RELAY_IP"* ]]; then
+      _dns_check "a" "fail" \
+        "A record for ${mail_host} (${mail_result}) does not match expected RELAY_IP=${RELAY_IP}" \
+        "Update A/CNAME record for ${mail_host} to point to ${RELAY_IP}"
+      return
+    fi
+  fi
+
+  _dns_check "a" "pass" "A: ${relay_host} -> ${relay_result}, ${mail_host} -> ${mail_result}" ""
 }
 
 _check_spf() {
@@ -152,7 +181,7 @@ _check_spf() {
 }
 
 _check_dkim() {
-  local domain="$1" selector="${DKIM_SELECTOR:-darkpipe202601}"
+  local domain="$1" selector="${DKIM_SELECTOR:-darkpipe}"
   local dkim_name="${selector}._domainkey.${domain}"
   _dig_both "TXT" "$dkim_name"
   local result="$_DIG_RESULT_PRIMARY"

@@ -82,13 +82,22 @@ chown "$STEP_USER":"$STEP_USER" "$CERT_DIR"
 chmod 700 "$CERT_DIR"
 
 # ── Initialise CA ───────────────────────────────────────────────────────────
+CA_PASSWORD_FILE="/home/$STEP_USER/.step/secrets/password"
+if [[ ! -f "$CA_PASSWORD_FILE" ]]; then
+  sudo -u "$STEP_USER" -H mkdir -p "/home/$STEP_USER/.step/secrets"
+  sudo -u "$STEP_USER" -H chmod 700 "/home/$STEP_USER/.step/secrets"
+  openssl rand -base64 32 | sudo -u "$STEP_USER" -H tee "$CA_PASSWORD_FILE" >/dev/null
+  sudo -u "$STEP_USER" -H chmod 600 "$CA_PASSWORD_FILE"
+fi
+
 echo "Initialising step-ca..."
 sudo -u "$STEP_USER" -H step ca init \
   --name "$CA_NAME" \
   --dns "$CA_DNS" \
   --address "$CA_ADDRESS" \
   --provisioner "$CA_PROVISIONER" \
-  --provisioner-type ACME
+  --provisioner-type ACME \
+  --password-file "$CA_PASSWORD_FILE"
 
 # ── Create systemd service for step-ca ──────────────────────────────────────
 cat > /etc/systemd/system/step-ca.service <<EOF
@@ -101,7 +110,7 @@ Wants=network-online.target
 Type=simple
 User=$STEP_USER
 Group=$STEP_USER
-ExecStart=/usr/local/bin/step-ca /home/$STEP_USER/.step/config/ca.json
+ExecStart=/usr/local/bin/step-ca /home/$STEP_USER/.step/config/ca.json --password-file $CA_PASSWORD_FILE
 Restart=on-failure
 RestartSec=10
 LimitNOFILE=4096
@@ -112,7 +121,8 @@ EOF
 
 # ── Install cert-renewer templates ──────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RENEWAL_DIR="$(dirname "$SCRIPT_DIR")/transport/pki/renewal"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+RENEWAL_DIR="$REPO_ROOT/transport/pki/renewal"
 
 # Try to locate the templates relative to the script, fall back to repo root
 if [[ -f "$RENEWAL_DIR/systemd/cert-renewer@.service" ]]; then

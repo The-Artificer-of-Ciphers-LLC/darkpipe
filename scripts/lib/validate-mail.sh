@@ -299,13 +299,16 @@ run_mail_validation() {
   # Resolve relay IP if not set
   local relay_ip="${RELAY_IP:-}"
   if [[ -z "$relay_ip" ]]; then
-    relay_ip="$(dig +short +timeout=5 +tries=2 "@${MAIL_DNS_RESOLVER}" "${domain}" A 2>/dev/null | head -1 || echo "")"
+    relay_ip="$(dig +short +timeout=5 +tries=2 "@${MAIL_DNS_RESOLVER}" "relay.${domain}" A 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || echo "")"
+    if [[ -z "$relay_ip" ]]; then
+      relay_ip="$(dig +short +timeout=5 +tries=2 "@${MAIL_DNS_RESOLVER}" "mail.${domain}" A 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || echo "")"
+    fi
     if [[ -z "$relay_ip" ]]; then
       # Can't do blocklist checks without an IP
       local skip_check
       skip_check="$(_mail_check "blocklist_scan" "skip" \
-        "Cannot resolve ${domain} A record — skipping blocklist checks" \
-        "Set RELAY_IP or ensure ${domain} has an A record" "")"
+        "Cannot resolve relay.${domain} or mail.${domain} A record — skipping blocklist checks" \
+        "Set RELAY_IP or ensure relay.${domain} / mail.${domain} has an A record" "")"
       # Continue with other checks
       local checks="$skip_check"
       # DKIM, transport, relay, rspamd checks
