@@ -62,7 +62,7 @@ COPY cloud-relay/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
 # OCI labels for container metadata
-LABEL org.opencontainers.image.source=https://github.com/trek-e/darkpipe
+LABEL org.opencontainers.image.source=https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe
 LABEL org.opencontainers.image.version=${VERSION}
 LABEL org.opencontainers.image.description="DarkPipe Cloud Relay - Ephemeral SMTP relay with WireGuard/mTLS transport"
 LABEL org.opencontainers.image.licenses=AGPL-3.0

@@ -11,6 +11,8 @@ FROM alpine:3.21
 
 # Re-declare after FROM for use in LABEL instructions
 ARG VERSION=dev
+ARG WEBMAIL=snappymail
+ARG CALENDAR=builtin
 
 # Install mail server components
 # - postfix: MTA for SMTP inbound (25) and submission (587)
@@ -58,10 +60,12 @@ COPY home-device/postfix-dovecot/entrypoint.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh
 
 # OCI labels for container metadata
-LABEL org.opencontainers.image.source=https://github.com/trek-e/darkpipe
+LABEL org.opencontainers.image.source=https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe
 LABEL org.opencontainers.image.version=${VERSION}
 LABEL org.opencontainers.image.description="DarkPipe Home Device - Postfix+Dovecot Mail Server"
 LABEL org.opencontainers.image.licenses=AGPL-3.0
+LABEL org.darkpipe.webmail="${WEBMAIL}"
+LABEL org.darkpipe.calendar="${CALENDAR}"
 
 # Expose mail server ports
 EXPOSE 25 587 993
