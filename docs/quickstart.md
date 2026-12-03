@@ -81,9 +81,9 @@ On each machine (VPS and home device):
 sudo apt install -y wireguard-tools
 
 # Generate a key pair; remember the two outputs
-wg genkey            # private key
-# press Enter to derive the public key:
-wg pubkey
+PRIVATE_KEY=$(wg genkey)
+echo "Private key: $PRIVATE_KEY"
+echo "Public key:  $(echo "$PRIVATE_KEY" | wg pubkey)"
 ```
 
 Write down: **cloud private key, cloud public key, home private key, home public key**.

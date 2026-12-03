@@ -61,7 +61,11 @@ fi
 
 # Copy config to system location with secure permissions
 log_info "Installing WireGuard configuration..."
-cp "$CONFIG_FILE" /etc/wireguard/wg0.conf
+if [[ "$CONFIG_FILE" -ef /etc/wireguard/wg0.conf ]]; then
+    log_info "Config is already at /etc/wireguard/wg0.conf, skipping copy"
+else
+    cp "$CONFIG_FILE" /etc/wireguard/wg0.conf
+fi
 chmod 0600 /etc/wireguard/wg0.conf
 chown root:root /etc/wireguard/wg0.conf
 log_info "Config installed at /etc/wireguard/wg0.conf with mode 0600"

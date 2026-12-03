@@ -55,7 +55,9 @@ WireGuard connects the two machines over an encrypted tunnel (`10.8.0.0/24`). Fi
 
 ```bash
 sudo apt install -y wireguard-tools
-wg genkey        # writes the private key; press Enter to print the public key
+PRIVATE_KEY=$(wg genkey)
+echo "Private key: $PRIVATE_KEY"
+echo "Public key:  $(echo "$PRIVATE_KEY" | wg pubkey)"
 ```
 
 Write down all four values: cloud private key, cloud public key, home private key, home public key.
