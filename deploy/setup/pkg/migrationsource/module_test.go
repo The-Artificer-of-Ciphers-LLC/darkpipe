@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/providers"
+	"golang.org/x/oauth2"
 )
 
 func TestCapabilities(t *testing.T) {
@@ -71,6 +72,25 @@ func TestClassifyError(t *testing.T) {
 	err := classifyError(assertErr("login failed"))
 	if _, ok := err.(ErrAuthFailed); !ok {
 		t.Fatalf("expected ErrAuthFailed, got %T", err)
+	}
+}
+
+func TestSetProviderToken_PropagatesGmailOAuthCreds(t *testing.T) {
+	gp := &providers.GmailProvider{Email: "user@gmail.com"}
+	tok := &oauth2.Token{AccessToken: "access-123", RefreshToken: "refresh-456"}
+	cfg := &providers.OAuthConfig{
+		ClientID:     "client-id-123",
+		ClientSecret: "client-secret-456",
+	}
+
+	if err := setProviderToken(gp, tok, cfg); err != nil {
+		t.Fatalf("setProviderToken error: %v", err)
+	}
+	if gp.Token != tok {
+		t.Fatalf("expected Token to be set")
+	}
+	if gp.ClientID != "client-id-123" || gp.ClientSecret != "client-secret-456" {
+		t.Fatalf("expected ClientID/ClientSecret propagated, got (%q, %q)", gp.ClientID, gp.ClientSecret)
 	}
 }
 

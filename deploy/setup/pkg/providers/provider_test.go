@@ -76,7 +76,7 @@ func TestDefaultRegistry(t *testing.T) {
 		"icloud",
 		"mailcow",
 		"mailu",
-		"dockermailserver",
+		"docker-mailserver",
 		"generic",
 	}
 

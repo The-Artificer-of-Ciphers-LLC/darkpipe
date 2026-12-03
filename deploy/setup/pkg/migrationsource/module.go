@@ -93,7 +93,7 @@ func (m *DefaultModule) Authenticate(ctx context.Context, provider providers.Pro
 			if err != nil {
 				return classifyError(err)
 			}
-			if err := setProviderToken(provider, token); err != nil {
+			if err := setProviderToken(provider, token, oauthCfg); err != nil {
 				return classifyError(err)
 			}
 		case "input":
@@ -121,6 +121,17 @@ func (m *DefaultModule) Authenticate(ctx context.Context, provider providers.Pro
 }
 
 func (m *DefaultModule) OpenAdapters(ctx context.Context, provider providers.Provider) (*SourceAdapters, error) {
+	if gp, ok := provider.(*providers.GmailProvider); ok && (gp.ClientID == "" || gp.ClientSecret == "") {
+		if cfg, err := providers.GetGmailOAuthConfig(); err == nil {
+			if gp.ClientID == "" {
+				gp.ClientID = cfg.ClientID
+			}
+			if gp.ClientSecret == "" {
+				gp.ClientSecret = cfg.ClientSecret
+			}
+		}
+	}
+
 	imapClient, err := provider.ConnectIMAP(ctx)
 	if err != nil {
 		return nil, classifyError(fmt.Errorf("IMAP connection failed: %w", err))
@@ -204,10 +215,14 @@ func oauthConfigFor(provider providers.Provider) (*providers.OAuthConfig, error)
 	}
 }
 
-func setProviderToken(provider providers.Provider, token *oauth2.Token) error {
+func setProviderToken(provider providers.Provider, token *oauth2.Token, oauthCfg *providers.OAuthConfig) error {
 	switch p := provider.(type) {
 	case *providers.GmailProvider:
 		p.Token = token
+		if oauthCfg != nil {
+			p.ClientID = oauthCfg.ClientID
+			p.ClientSecret = oauthCfg.ClientSecret
+		}
 		return nil
 	case *providers.OutlookProvider:
 		p.Token = token

@@ -230,3 +230,11 @@ func TestLabelsAsFolders_Flag(t *testing.T) {
 		t.Error("LabelsAsFolders should be settable to true")
 	}
 }
+
+func TestNewFolderMapper_DockerMailServer(t *testing.T) {
+	mapper := NewFolderMapper("docker-mailserver", nil)
+	dest, skip := mapper.Map("INBOX")
+	if dest != "INBOX" || skip {
+		t.Errorf("Map(INBOX) = (%q, %v), want (INBOX, false)", dest, skip)
+	}
+}

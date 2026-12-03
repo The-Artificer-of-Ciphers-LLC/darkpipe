@@ -24,6 +24,9 @@ func (f *Flow) Run(ctx context.Context, cfg *MigrationConfig) error {
 
 	pterm.DefaultSection.Println("Provider Authentication")
 	if err := runProviderPrompts(ctx, cfg); err != nil { return fmt.Errorf("provider authentication failed: %w", err) }
+	if cfg.SourceUser == "" {
+		cfg.SourceUser = providerSourceUser(cfg.Provider)
+	}
 	if err := showSourceMetadata(ctx, cfg); err != nil { pterm.Warning.Printf("Could not load source metadata preview: %v\n", err) }
 
 	pterm.Info.Println("Connecting to source provider...")
@@ -47,11 +50,11 @@ func (f *Flow) Run(ctx context.Context, cfg *MigrationConfig) error {
 	imapSync.SetBatchSize(cfg.BatchSize)
 
 	var calSync *mailmigrate.CalDAVSync
-	if sourceCalDAV != nil && destCalDAV != nil {
+	if destCalDAV != nil && (sourceCalDAV != nil || cfg.ICSFile != "") {
 		calSync = mailmigrate.NewCalDAVSync(sourceCalDAV, destCalDAV, state, cfg.StatePath)
 	}
 	var cardSync *mailmigrate.CardDAVSync
-	if sourceCardDAV != nil && destCardDAV != nil {
+	if destCardDAV != nil && (sourceCardDAV != nil || cfg.VCFFile != "") {
 		cardSync = mailmigrate.NewCardDAVSync(sourceCardDAV, destCardDAV, state, cfg.StatePath)
 		cardSync.MergeMode = cfg.ContactsMode
 	}

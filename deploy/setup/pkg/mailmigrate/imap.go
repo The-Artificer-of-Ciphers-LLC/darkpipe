@@ -7,6 +7,7 @@ package mailmigrate
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -180,10 +181,7 @@ func (s *IMAPSync) SyncFolder(ctx context.Context, sourceFolder string) (*Folder
 		return nil, fmt.Errorf("failed to create destination folder %q: %w", destFolder, err)
 	}
 
-	// Fetch all messages in batches
-	var seqSet imap.SeqSet
-	seqSet.AddRange(1, totalMessages)
-
+	// Fetch and process messages in batches
 	fetchOptions := &imap.FetchOptions{
 		Envelope: true,
 		Flags:    true,
@@ -195,10 +193,89 @@ func (s *IMAPSync) SyncFolder(ctx context.Context, sourceFolder string) (*Folder
 		InternalDate: true,
 	}
 
+	processed := 0
+	for _, r := range batchRanges(totalMessages, s.BatchSize) {
+		var seqSet imap.SeqSet
+		seqSet.AddRange(r[0], r[1])
+
+		s.fetchAndProcessBatch(ctx, sourceFolder, destFolder, seqSet, fetchOptions, totalMessages, &processed, result)
+
+		if err := s.State.Save(); err != nil {
+			log.Printf("Warning: failed to save migration state: %v", err)
+		}
+	}
+
+	// Final save
+	if err := s.State.Save(); err != nil {
+		log.Printf("Warning: failed to save final migration state: %v", err)
+	}
+
+	// Notify folder done
+	if s.OnFolderDone != nil {
+		s.OnFolderDone(sourceFolder)
+	}
+
+	return result, nil
+}
+
+// batchRanges splits 1..totalMessages into inclusive [start, end] ranges of size batchSize.
+func batchRanges(totalMessages uint32, batchSize int) [][2]uint32 {
+	if totalMessages == 0 {
+		return nil
+	}
+	size := uint32(50)
+	if batchSize > 0 {
+		size = uint32(batchSize)
+	}
+	var ranges [][2]uint32
+	for start := uint32(1); start <= totalMessages; start += size {
+		end := start + size - 1
+		if end > totalMessages {
+			end = totalMessages
+		}
+		ranges = append(ranges, [2]uint32{start, end})
+	}
+	return ranges
+}
+
+// messageFlags returns the IMAP flags to apply on destination append.
+// When LabelsAsFolders is false and LabelsAsKeywords is true, non-standard source
+// folders (Gmail labels) are converted into IMAP keyword atoms via LabelToKeyword.
+func (s *IMAPSync) messageFlags(sourceFolder string, origFlags []imap.Flag) []imap.Flag {
+	flags := make([]imap.Flag, len(origFlags))
+	copy(flags, origFlags)
+
+	if s.Mapper == nil || s.Mapper.LabelsAsFolders || !s.LabelsAsKeywords {
+		return flags
+	}
+	if sourceFolder == "INBOX" {
+		return flags
+	}
+	if _, isMapped := s.Mapper.Mappings[sourceFolder]; isMapped {
+		return flags
+	}
+
+	keyword := imap.Flag(s.Mapper.LabelToKeyword(sourceFolder))
+	for _, f := range flags {
+		if f == keyword {
+			return flags
+		}
+	}
+	return append(flags, keyword)
+}
+
+func (s *IMAPSync) fetchAndProcessBatch(
+	ctx context.Context,
+	sourceFolder, destFolder string,
+	seqSet imap.SeqSet,
+	fetchOptions *imap.FetchOptions,
+	totalMessages uint32,
+	processed *int,
+	result *FolderResult,
+) {
 	fetchCmd := s.Source.Fetch(seqSet, fetchOptions)
 	defer fetchCmd.Close()
 
-	processed := 0
 	for {
 		msgData := fetchCmd.Next()
 		if msgData == nil {
@@ -212,7 +289,7 @@ func (s *IMAPSync) SyncFolder(ctx context.Context, sourceFolder string) (*Folder
 			continue
 		}
 
-		processed++
+		*processed++
 
 		// Extract Message-ID from envelope
 		messageID := ""
@@ -237,7 +314,7 @@ func (s *IMAPSync) SyncFolder(ctx context.Context, sourceFolder string) (*Folder
 		if s.State.IsMessageMigrated(messageID) {
 			result.Skipped++
 			if s.OnProgress != nil {
-				s.OnProgress(sourceFolder, processed, int(totalMessages))
+				s.OnProgress(sourceFolder, *processed, int(totalMessages))
 			}
 			continue
 		}
@@ -252,8 +329,9 @@ func (s *IMAPSync) SyncFolder(ctx context.Context, sourceFolder string) (*Folder
 			continue
 		}
 
-		// APPEND to destination with original flags and INTERNALDATE
-		appendErr := s.appendMessage(ctx, destFolder, msgBody, msg.Flags, msg.InternalDate)
+		// APPEND to destination with original flags (plus label keyword if enabled) and INTERNALDATE
+		flags := s.messageFlags(sourceFolder, msg.Flags)
+		appendErr := s.appendMessage(ctx, destFolder, msgBody, flags, msg.InternalDate)
 		if appendErr != nil {
 			result.Errors++
 			continue
@@ -261,31 +339,16 @@ func (s *IMAPSync) SyncFolder(ctx context.Context, sourceFolder string) (*Folder
 
 		// Mark as migrated
 		if err := s.State.MarkMessageMigrated(messageID); err != nil {
-			// Log but continue
+			log.Printf("Warning: failed to mark message %s as migrated: %v", messageID, err)
 		}
 
 		result.Migrated++
 
 		// Progress callback
 		if s.OnProgress != nil {
-			s.OnProgress(sourceFolder, processed, int(totalMessages))
-		}
-
-		// Periodic save (auto-save handles this, but manual save every batch for safety)
-		if processed%s.BatchSize == 0 {
-			s.State.Save()
+			s.OnProgress(sourceFolder, *processed, int(totalMessages))
 		}
 	}
-
-	// Final save
-	s.State.Save()
-
-	// Notify folder done
-	if s.OnFolderDone != nil {
-		s.OnFolderDone(sourceFolder)
-	}
-
-	return result, nil
 }
 
 // SyncAll syncs all non-skipped folders sequentially

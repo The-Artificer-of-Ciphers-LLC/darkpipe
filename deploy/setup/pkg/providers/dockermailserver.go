@@ -31,7 +31,7 @@ func (p *DockerMailServerProvider) Name() string {
 }
 
 func (p *DockerMailServerProvider) Slug() string {
-	return "dockermailserver"
+	return "docker-mailserver"
 }
 
 func (p *DockerMailServerProvider) ConnectIMAP(ctx context.Context) (*imapclient.Client, error) {

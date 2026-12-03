@@ -372,3 +372,92 @@ func TestSyncFolder_SkipLogic(t *testing.T) {
 		t.Errorf("Skipped folder Errors = %d, want 0", result.Errors)
 	}
 }
+
+func TestBatchRanges(t *testing.T) {
+	tests := []struct {
+		name      string
+		total     uint32
+		batchSize int
+		want      [][2]uint32
+	}{
+		{
+			name:      "zero messages",
+			total:     0,
+			batchSize: 50,
+			want:      nil,
+		},
+		{
+			name:      "exact multiple",
+			total:     100,
+			batchSize: 50,
+			want:      [][2]uint32{{1, 50}, {51, 100}},
+		},
+		{
+			name:      "remainder batch",
+			total:     120,
+			batchSize: 50,
+			want:      [][2]uint32{{1, 50}, {51, 100}, {101, 120}},
+		},
+		{
+			name:      "non-positive batch size defaults to 50",
+			total:     60,
+			batchSize: 0,
+			want:      [][2]uint32{{1, 50}, {51, 60}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := batchRanges(tt.total, tt.batchSize)
+			if len(got) != len(tt.want) {
+				t.Fatalf("batchRanges(%d, %d) = %v, want %v", tt.total, tt.batchSize, got, tt.want)
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Errorf("range[%d] = %v, want %v", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestIMAPSync_MessageFlags_LabelsAsFoldersVsKeywords(t *testing.T) {
+	tmpDir := t.TempDir()
+	state, err := NewMigrationState(filepath.Join(tmpDir, "state.json"))
+	if err != nil {
+		t.Fatalf("NewMigrationState failed: %v", err)
+	}
+
+	orig := []imap.Flag{imap.FlagSeen}
+
+	// Keyword mode: LabelsAsFolders=false, LabelsAsKeywords=true
+	mapperKW := NewFolderMapper("gmail", nil)
+	syncKW := NewIMAPSync(nil, nil, state, mapperKW, "")
+	syncKW.LabelsAsKeywords = true
+
+	gotLabel := syncKW.messageFlags("My Label", orig)
+	if len(gotLabel) != 2 || gotLabel[1] != imap.Flag("My_Label") {
+		t.Fatalf("expected My_Label keyword appended, got %v", gotLabel)
+	}
+
+	gotInbox := syncKW.messageFlags("INBOX", orig)
+	if len(gotInbox) != 1 {
+		t.Fatalf("expected no keyword for INBOX, got %v", gotInbox)
+	}
+
+	gotMapped := syncKW.messageFlags("[Gmail]/Sent Mail", orig)
+	if len(gotMapped) != 1 {
+		t.Fatalf("expected no keyword for mapped folder, got %v", gotMapped)
+	}
+
+	// Folder mode: LabelsAsFolders=true suppresses keyword addition
+	mapperFolders := NewFolderMapper("gmail", nil)
+	mapperFolders.LabelsAsFolders = true
+	syncFolders := NewIMAPSync(nil, nil, state, mapperFolders, "")
+	syncFolders.LabelsAsKeywords = true
+
+	gotFolderMode := syncFolders.messageFlags("My Label", orig)
+	if len(gotFolderMode) != 1 {
+		t.Fatalf("expected no keyword when LabelsAsFolders=true, got %v", gotFolderMode)
+	}
+}
