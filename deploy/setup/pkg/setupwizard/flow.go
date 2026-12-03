@@ -198,17 +198,27 @@ func generateOutputs(cfg *config.Config) {
 
 	progressbar.Stop()
 
+	adminPassword, err := secrets.ReadSecret(config.SecretsDir, "admin_password.txt")
+	if err != nil {
+		pterm.Warning.Printf("Could not read generated admin password: %v\n", err)
+	}
+
 	fmt.Println()
-	pterm.DefaultBox.WithTitle("Setup Complete!").WithTitleTopCenter().Println(setupCompleteMessage(cfg.MailDomain))
+	pterm.DefaultBox.WithTitle("Setup Complete!").WithTitleTopCenter().Println(setupCompleteMessage(cfg.MailDomain, adminPassword))
 }
 
-func setupCompleteMessage(mailDomain string) string {
-	return "DarkPipe has been configured successfully.\n\n" +
-		"Next steps:\n" +
+func setupCompleteMessage(mailDomain, adminPassword string) string {
+	msg := "DarkPipe has been configured successfully.\n\n"
+	if adminPassword != "" {
+		msg += "Generated admin password (shown once — also saved in secrets/admin_password.txt):\n" +
+			"  " + adminPassword + "\n\n"
+	}
+	msg += "Next steps:\n" +
 		"  1. Review docker-compose.yml\n" +
-		"  2. Set up DNS records: darkpipe-dns-setup --domain " + mailDomain + "\n" +
+		"  2. Set up DNS records: dns-setup --domain " + mailDomain + "\n" +
 		"  3. Start services: docker compose up -d\n" +
 		"  4. Check logs: docker compose logs -f"
+	return msg
 }
 
 func askMailDomain(cfg *config.Config) error {

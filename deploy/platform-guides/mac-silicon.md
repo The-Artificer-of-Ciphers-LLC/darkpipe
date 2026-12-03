@@ -402,6 +402,6 @@ docker compose restart stalwart
 
 - [Raspberry Pi Guide](raspberry-pi.md) - Production home server deployment
 - [TrueNAS Scale Guide](truenas-scale.md) - NAS platform deployment
-- [DarkPipe Setup Tool](../setup/) - Interactive configuration wizard
+- [DarkPipe Setup Tool](../setup/README.md) - Interactive configuration wizard
 - [Docker Desktop for Mac](https://docs.docker.com/desktop/install/mac-install/)
 - [OrbStack](https://orbstack.dev/)

@@ -157,7 +157,7 @@ See the [Podman platform guide](../deploy/platform-guides/podman.md) for complet
 - **Cloud relay requires rootful Podman** — port 25 binding needs root privileges
 - **Home device can run rootless** — additional security isolation over Docker
 - **Override files required** — use `docker-compose.podman.yml` alongside the base compose file to adjust volume mounts and security options
-- **SELinux systems** — override files include `:Z` volume labels for proper SELinux context
+- **SELinux systems** — override files include `:z` volume labels for proper SELinux context
 
 Run `bash scripts/check-runtime.sh` to validate your Podman installation meets all prerequisites.
 

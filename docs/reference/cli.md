@@ -133,11 +133,13 @@ Flow:
    - Primary mail domain (validates DNS resolution live)
    - Cloud relay hostname (tests port 25 reachability live)
    - Admin email address
+   *(In Quick mode, the remaining options use recommended defaults: `stalwart`, `snappymail`, `radicale` / `none`, `wireguard`, queueing enabled, strict mode off.)*
+3. **Advanced questions** (advanced mode only):
    - Mail server: `stalwart` (default), `maddy`, or `postfix-dovecot`
    - Webmail: `snappymail` (default), `roundcube`, or `none`
-   - Calendar/Contacts: Stalwart built-in, Radicale, or none
+   - Calendar/Contacts: Stalwart built-in (`builtin`, Stalwart only), `radicale`, or `none`
    - Transport: `wireguard` (default) or `mtls`
-3. **Advanced questions** (advanced mode only): message queuing, TLS strict mode
+   - Message queuing and TLS strict mode
 4. **Summary and confirmation**
 5. **Generated output**:
 

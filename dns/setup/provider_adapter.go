@@ -24,12 +24,12 @@ func (e ErrUnsupportedRecordType) Error() string {
 }
 
 type RecordApplyResult struct {
-	RecordType string
-	Name       string
-	Action     string // create|update|skip|fail
-	ReasonCode string
-	Reason     string
-	Retryable  bool
+	RecordType string `json:"record_type"`
+	Name       string `json:"name"`
+	Action     string `json:"action"` // create|update|skip|fail
+	ReasonCode string `json:"reason_code"`
+	Reason     string `json:"reason"`
+	Retryable  bool   `json:"retryable"`
 }
 
 type ProviderCapabilities struct {

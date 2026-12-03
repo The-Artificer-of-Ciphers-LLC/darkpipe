@@ -347,7 +347,7 @@ iptables -F
 
 ## Next Steps
 
-1. **Configure DNS**: Set up DKIM, SPF, DMARC (see Phase 4 guide)
+1. **Configure DNS**: Set up DKIM, SPF, DMARC (see [DNS Setup Reference](../../docs/reference/cli.md#dns-setup))
 2. **Test mail flow**: Send test email from Gmail to your@domain.com
 3. **Set up backups**: Configure Proxmox scheduled backups
 4. **Monitor logs**: `docker compose logs -f rspamd` to watch spam filtering
@@ -394,5 +394,5 @@ For full Podman deployment details — including SELinux, networking, and troubl
 - [Podman Platform Guide](podman.md) - Full Podman deployment reference
 - [Raspberry Pi Guide](raspberry-pi.md) - Alternative home server platform
 - [TrueNAS Scale Guide](truenas-scale.md) - NAS platform
-- [DarkPipe Setup Tool](../setup/) - Interactive configuration wizard
+- [DarkPipe Setup Tool](../setup/README.md) - Interactive configuration wizard
 - [Proxmox LXC Documentation](https://pve.proxmox.com/wiki/Linux_Container)

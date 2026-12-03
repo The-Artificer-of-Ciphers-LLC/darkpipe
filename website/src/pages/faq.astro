@@ -95,11 +95,11 @@ const categories = [
       },
       {
         q: 'How do I update DarkPipe?',
-        a: 'Pull new Docker images, update version tags in docker-compose.yml, restart services. Typically under 30 seconds of downtime. The setup wizard handles config migrations when needed — re-run with <code>--migrate-config</code> if prompted in release notes.',
+        a: 'Pull new Docker images, update version tags in docker-compose.yml, restart services. Typically under 30 seconds of downtime. The setup wizard handles config migrations when needed — re-run <code>darkpipe-setup setup</code> in the directory containing <code>.darkpipe.yml</code> to upgrade your configuration.',
       },
       {
         q: 'How do I migrate from another email provider?',
-        a: 'Use the <code>darkpipe-setup migrate</code> CLI wizard. Supports Gmail, Outlook, Yahoo, iCloud, Fastmail, ProtonMail, Zoho, and generic IMAP. OAuth2 device flow for Gmail/Outlook. Dry-run mode previews before executing. Migration time: 30 minutes to 24+ hours depending on mailbox size.',
+        a: 'Use the <code>darkpipe-setup migrate</code> CLI wizard. Supports Gmail, Outlook/M365, iCloud, MailCow, Mailu, docker-mailserver, and generic IMAP. OAuth2 device flow for Gmail/Outlook. Dry-run mode previews before executing. Migration time: 30 minutes to 24+ hours depending on mailbox size.',
       },
     ],
   },

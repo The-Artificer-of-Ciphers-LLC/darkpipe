@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"go/build"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/darkpipe/darkpipe/dns/config"
 	"github.com/darkpipe/darkpipe/dns/provider"
+	"github.com/darkpipe/darkpipe/dns/records"
 )
 
 type mockDNSProvider struct {
@@ -172,5 +174,51 @@ func TestNewProviderAdapter_PreservesNonManualErrors(t *testing.T) {
 				t.Fatalf("expected domain context in error, got %v", err)
 			}
 		})
+	}
+}
+
+func TestRecordApplyResult_JSONTags(t *testing.T) {
+	res := RecordApplyResult{
+		RecordType: "A",
+		Name:       "mail.example.com",
+		Action:     "create",
+		ReasonCode: "created",
+		Reason:     "ok",
+		Retryable:  false,
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	for _, key := range []string{"record_type", "name", "action", "reason_code", "reason", "retryable"} {
+		if _, ok := m[key]; !ok {
+			t.Fatalf("expected snake_case key %q in %s", key, string(b))
+		}
+	}
+}
+
+func TestFlattenRecords_IncludesARecord(t *testing.T) {
+	plan := &Plan{
+		Domain:        "example.com",
+		RelayHostname: "mail.example.com",
+		RelayIP:       "203.0.113.10",
+		Records: records.AllRecords{
+			Domain: "example.com",
+			MX:     records.MXRecord{Domain: "example.com", Hostname: "mail.example.com", Priority: 10},
+		},
+	}
+	recs := flattenRecords(plan)
+	var foundA bool
+	for _, r := range recs {
+		if r.Type == "A" && r.Name == "mail.example.com" && r.Content == "203.0.113.10" {
+			foundA = true
+		}
+	}
+	if !foundA {
+		t.Fatalf("expected A record mail.example.com -> 203.0.113.10 in flattened records: %+v", recs)
 	}
 }

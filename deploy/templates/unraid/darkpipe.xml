@@ -13,7 +13,7 @@ NOTE: This template covers the cloud-relay component only (for VPS deployment). 
   <Category>Network:Email ProductivityTools:</Category>
   <WebUI></WebUI>
   <TemplateURL>https://raw.githubusercontent.com/The-Artificer-of-Ciphers-LLC/darkpipe/main/deploy/templates/unraid/darkpipe.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/The-Artificer-of-Ciphers-LLC/darkpipe/main/docs/icon.png</Icon>
+  <Icon>https://raw.githubusercontent.com/The-Artificer-of-Ciphers-LLC/darkpipe/main/website/public/favicon.svg</Icon>
   <ExtraParams>--cap-add=NET_ADMIN --device=/dev/net/tun</ExtraParams>
   <DateInstalled></DateInstalled>
   <Description>DarkPipe - Self-hosted email sovereignty. Cloud relay receives mail via SMTP and forwards it to your home device over an encrypted WireGuard tunnel.</Description>
@@ -23,16 +23,6 @@ NOTE: This template covers the cloud-relay component only (for VPS deployment). 
       <Port>
         <HostPort>25</HostPort>
         <ContainerPort>25</ContainerPort>
-        <Protocol>tcp</Protocol>
-      </Port>
-      <Port>
-        <HostPort>80</HostPort>
-        <ContainerPort>80</ContainerPort>
-        <Protocol>tcp</Protocol>
-      </Port>
-      <Port>
-        <HostPort>443</HostPort>
-        <ContainerPort>443</ContainerPort>
         <Protocol>tcp</Protocol>
       </Port>
     </Publish>
@@ -108,8 +98,6 @@ NOTE: This template covers the cloud-relay component only (for VPS deployment). 
   </Environment>
   <Labels/>
   <Config Name="SMTP Port" Target="25" Default="25" Mode="tcp" Description="SMTP inbound port (must be 25 for mail delivery)" Type="Port" Display="always" Required="true" Mask="false">25</Config>
-  <Config Name="HTTP Port" Target="80" Default="80" Mode="tcp" Description="HTTP port for Let's Encrypt challenges" Type="Port" Display="always" Required="true" Mask="false">80</Config>
-  <Config Name="HTTPS Port" Target="443" Default="443" Mode="tcp" Description="HTTPS port for webmail reverse proxy" Type="Port" Display="always" Required="false" Mask="false">443</Config>
   <Config Name="Postfix Queue" Target="/var/spool/postfix" Default="/mnt/user/appdata/darkpipe/postfix-queue" Mode="rw" Description="Persistent Postfix mail queue" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/darkpipe/postfix-queue</Config>
   <Config Name="Let's Encrypt Certificates" Target="/etc/letsencrypt" Default="/mnt/user/appdata/darkpipe/certbot" Mode="rw" Description="Let's Encrypt certificates" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/darkpipe/certbot</Config>
   <Config Name="Queue Data" Target="/data" Default="/mnt/user/appdata/darkpipe/queue" Mode="rw" Description="Message queue and encryption keys" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/darkpipe/queue</Config>

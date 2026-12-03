@@ -18,7 +18,7 @@ The cloud relay is intentionally designed as a pass-through gateway. Mail arrive
 2. **Encrypted transport at all times**
    - Internet to cloud: TLS (Let's Encrypt certificates)
    - Cloud to home: WireGuard full tunnel OR mTLS
-   - Home to clients: TLS (IMAPS port 993, SMTP submission 587/STARTTLS) — served via the relay's Caddy
+   - Home to clients: TLS (IMAPS port 993, SMTP submission 587/STARTTLS) — clients connect directly to the home device (not via the relay's Caddy)
 
 3. **Internal PKI for certificate management**
    - step-ca provides internal certificate authority

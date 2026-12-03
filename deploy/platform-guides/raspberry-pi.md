@@ -285,7 +285,7 @@ Port 25 blocking affects cloud relay, not home device. Run cloud relay on a VPS 
 
 ## Next Steps
 
-1. **Configure DNS**: Set up DKIM, SPF, DMARC (see Phase 4 guide)
+1. **Configure DNS**: Set up DKIM, SPF, DMARC (see [DNS Setup Reference](../../docs/reference/cli.md#dns-setup))
 2. **Test mail flow**: Send test email from Gmail to your@domain.com
 3. **Set up backups**: Rsync or Restic to external drive/cloud
 4. **Monitor logs**: `docker compose logs -f rspamd` to watch spam filtering
@@ -346,5 +346,5 @@ For full Podman deployment details — including SELinux, networking, and troubl
 - [Podman Platform Guide](podman.md) - Full Podman deployment reference
 - [TrueNAS Scale Guide](truenas-scale.md) - Alternative home server platform
 - [Unraid Guide](unraid.md) - NAS platform with Docker support
-- [DarkPipe Setup Tool](../setup/) - Interactive configuration wizard
-- [Phase 4 DNS Setup](../../.planning/phases/04-dns-email-auth/) - DKIM/SPF/DMARC
+- [DarkPipe Setup Tool](../setup/README.md) - Interactive configuration wizard
+- [DNS Setup Reference](../../docs/reference/cli.md#dns-setup) - DKIM/SPF/DMARC
