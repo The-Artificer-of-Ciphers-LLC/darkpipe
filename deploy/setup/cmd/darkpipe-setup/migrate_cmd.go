@@ -70,7 +70,7 @@ func init() {
 	migrateCmd.Flags().BoolVar(&migrateApply, "apply", false, "Execute migration (without this, dry-run only)")
 	migrateCmd.Flags().StringVar(&migrateFolderMap, "folder-map", "", "Custom folder mappings: \"Source:Dest,Source2:Dest2\"")
 	migrateCmd.Flags().BoolVar(&migrateLabelsAsFolders, "labels-as-folders", false, "Map Gmail labels to folders instead of keywords (Dovecot/Maddy fallback)")
-	migrateCmd.Flags().StringVar(&migrateStateFile, "state-file", "/data/migration-state.json", "Path to state file")
+	migrateCmd.Flags().StringVar(&migrateStateFile, "state-file", "./migration-state.json", "Path to state file")
 	migrateCmd.Flags().StringVar(&migrateContactsMode, "contacts-mode", "append", "Contact merge mode (append/overwrite/skip)")
 	migrateCmd.Flags().StringVar(&migrateIMAPDest, "imap-dest", "", "Destination IMAP server (default: from DarkPipe config)")
 	migrateCmd.Flags().StringVar(&migrateCalDAVDest, "caldav-dest", "", "Destination CalDAV server (default: from DarkPipe config)")

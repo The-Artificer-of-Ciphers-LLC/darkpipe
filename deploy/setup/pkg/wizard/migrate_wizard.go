@@ -31,11 +31,40 @@ type MigrationConfig struct {
 	DestIMAP        string
 	DestCalDAV      string
 	DestCardDAV     string
+	SourceUser      string
 	DestUser        string
 	DestPass        string
 	VCFFile         string
 	ICSFile         string
 	BatchSize       int
+}
+
+func providerSourceUser(p providers.Provider) string {
+	switch v := p.(type) {
+	case *providers.GmailProvider:
+		return v.Email
+	case *providers.OutlookProvider:
+		return v.Email
+	case *providers.ICloudProvider:
+		return v.Email
+	case *providers.GenericProvider:
+		return v.Username
+	case *providers.MailuProvider:
+		return v.Username
+	case *providers.MailCowProvider:
+		return v.Username
+	case *providers.DockerMailServerProvider:
+		return v.Username
+	default:
+		return ""
+	}
+}
+
+func resolveSourcePrincipal(cfg *MigrationConfig) string {
+	if cfg.SourceUser != "" {
+		return cfg.SourceUser
+	}
+	return cfg.DestUser
 }
 
 // RunMigrationWizard executes the interactive migration wizard
@@ -198,10 +227,12 @@ func runDryRun(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Modu
 	result.TotalFolders = len(imapDryRun.Folders)
 	result.TotalMessages = imapDryRun.TotalMessages
 
+	sourcePrincipal := resolveSourcePrincipal(cfg)
+
 	// CalDAV dry-run if applicable
-	if calSync != nil {
+	if calSync != nil && calSync.Source != nil {
 		pterm.Info.Println("Scanning calendars...")
-		calDryRun, err := calSync.DryRun(ctx, cfg.DestUser)
+		calDryRun, err := calSync.DryRun(ctx, sourcePrincipal)
 		if err != nil {
 			pterm.Warning.Printf("CalDAV dry-run failed (skipping calendars): %v\n", err)
 		} else {
@@ -216,9 +247,9 @@ func runDryRun(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Modu
 	}
 
 	// CardDAV dry-run if applicable
-	if cardSync != nil {
+	if cardSync != nil && cardSync.Source != nil {
 		pterm.Info.Println("Scanning contacts...")
-		cardDryRun, err := cardSync.DryRun(ctx, cfg.DestUser)
+		cardDryRun, err := cardSync.DryRun(ctx, sourcePrincipal)
 		if err != nil {
 			pterm.Warning.Printf("CardDAV dry-run failed (skipping contacts): %v\n", err)
 		} else {
@@ -294,10 +325,12 @@ func runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.M
 	result.MessagesSkipped = imapResult.TotalSkipped
 	result.MessagesErrors = imapResult.TotalErrors
 
+	sourcePrincipal := resolveSourcePrincipal(cfg)
+
 	// Run CalDAV sync if applicable
-	if calSync != nil {
+	if calSync != nil && calSync.Source != nil {
 		pterm.Info.Println("Migrating calendars...")
-		calResult, err := calSync.SyncAll(ctx, cfg.DestUser, cfg.DestUser)
+		calResult, err := calSync.SyncAll(ctx, sourcePrincipal, cfg.DestUser)
 		if err != nil {
 			pterm.Warning.Printf("CalDAV sync failed: %v\n", err)
 		} else {
@@ -307,9 +340,9 @@ func runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.M
 	}
 
 	// Run CardDAV sync if applicable
-	if cardSync != nil {
+	if cardSync != nil && cardSync.Source != nil {
 		pterm.Info.Println("Migrating contacts...")
-		cardResult, err := cardSync.SyncAll(ctx, cfg.DestUser, cfg.DestUser)
+		cardResult, err := cardSync.SyncAll(ctx, sourcePrincipal, cfg.DestUser)
 		if err != nil {
 			pterm.Warning.Printf("CardDAV sync failed: %v\n", err)
 		} else {
