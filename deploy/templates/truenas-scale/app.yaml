@@ -19,12 +19,10 @@ categories:
 services:
   # Cloud relay service (run this on a VPS with port 25 open)
   cloud-relay:
-    image: ghcr.io/The-Artificer-of-Ciphers-LLC/darkpipe/cloud-relay:latest
+    image: ghcr.io/the-artificer-of-ciphers-llc/darkpipe/cloud-relay:latest
     container_name: darkpipe-relay
     ports:
       - "25:25"
-      - "80:80"
-      - "443:443"
     environment:
       RELAY_HOSTNAME: "{{ .Values.relay_hostname }}"
       RELAY_DOMAIN: "{{ .Values.mail_domain }}"
@@ -52,6 +50,9 @@ services:
       - type: volume
         source: queue-data
         target: /data
+    secrets:
+      - certbot_email
+      - relay_webhook_url
     restart: unless-stopped
     deploy:
       resources:
@@ -62,13 +63,13 @@ services:
 
   # Home mail server (choose via mail_server parameter)
   mail-server:
-    image: "ghcr.io/The-Artificer-of-Ciphers-LLC/darkpipe/home-{{ .Values.mail_server }}:latest"
+    image: "ghcr.io/the-artificer-of-ciphers-llc/darkpipe/home-{{ .Values.mail_server }}:latest"
     container_name: darkpipe-mailserver
     ports:
       - "25:25"
       - "587:587"
       - "993:993"
-      - "{{ if eq .Values.mail_server \"stalwart\" }}8080:8080{{ end }}"
+      - "{{ if eq .Values.mail_server \"stalwart\" }}8081:8080{{ end }}"
     environment:
       MAIL_DOMAIN: "{{ .Values.mail_domain }}"
       MAIL_HOSTNAME: "{{ .Values.mail_hostname }}"
@@ -80,10 +81,12 @@ services:
     volumes:
       - type: volume
         source: mail-data
-        target: /opt/stalwart-mail/data
+        target: "{{ if eq .Values.mail_server \"stalwart\" }}/opt/stalwart-mail/data{{ else if eq .Values.mail_server \"maddy\" }}/data{{ else }}/var/mail/vhosts{{ end }}"
       - type: volume
         source: mail-config
         target: /config
+    secrets:
+      - dkim_private_key
     restart: unless-stopped
     deploy:
       resources:
@@ -141,6 +144,10 @@ services:
     ports:
       - "11334:11334"
     volumes:
+      - type: bind
+        source: "{{ .Values.storage_path }}/rspamd/local.d"
+        target: /etc/rspamd/local.d
+        read_only: true
       - type: volume
         source: rspamd-data
         target: /var/lib/rspamd
@@ -177,6 +184,10 @@ services:
     environment:
       WEBMAIL_DOMAINS: "mail.{{ .Values.mail_domain }}"
     volumes:
+      - type: bind
+        source: "{{ .Values.storage_path }}/caddy/Caddyfile"
+        target: /etc/caddy/Caddyfile
+        read_only: true
       - type: volume
         source: caddy-data
         target: /data
