@@ -229,6 +229,13 @@ func setProviderField(provider providers.Provider, field, value string) error {
 		case "email":
 			p.Email = value
 		}
+	case *providers.ICloudProvider:
+		switch field {
+		case "email":
+			p.Email = value
+		case "app_password":
+			p.AppPassword = value
+		}
 	case *providers.GenericProvider:
 		switch field {
 		case "imap_host":
