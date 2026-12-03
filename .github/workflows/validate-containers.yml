@@ -62,6 +62,13 @@ jobs:
       - name: Run verify-container-security.sh
         run: bash scripts/verify-container-security.sh
 
+      - name: Run upstream container checks
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 -m unittest scripts/test_check_upstream_containers.py
+          python3 scripts/check-upstream-containers.py --mode preflight
+
       - name: Run check-runtime.sh --ci
         run: bash scripts/check-runtime.sh --ci
 

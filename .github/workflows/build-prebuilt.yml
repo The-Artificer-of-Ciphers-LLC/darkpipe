@@ -1,10 +1,25 @@
 name: Build Pre-built Images
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      push:
+        description: 'Push built images to GHCR'
+        required: false
+        type: boolean
+        default: true
+      tag:
+        description: 'Version tag to pass as VERSION build-arg (defaults to github.ref_name)'
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
+    inputs:
+      push:
+        description: 'Push built images to GHCR'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   packages: write
@@ -41,13 +56,14 @@ jobs:
           context: .
           file: ./cloud-relay/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          pull: true
+          push: ${{ inputs.push }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ inputs.tag || github.ref_name }}
 
   build-prebuilt-home:
     runs-on: ubuntu-latest
@@ -96,7 +112,8 @@ jobs:
           context: .
           file: ./home-device/${{ matrix.mail }}/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          pull: true
+          push: ${{ inputs.push }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -104,7 +121,7 @@ jobs:
           build-args: |
             WEBMAIL=${{ matrix.webmail }}
             CALENDAR=${{ matrix.calendar }}
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ inputs.tag || github.ref_name }}
 
   build-prebuilt-profile-server:
     runs-on: ubuntu-latest
@@ -136,10 +153,11 @@ jobs:
           context: .
           file: ./home-device/profiles/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          pull: true
+          push: ${{ inputs.push }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ inputs.tag || github.ref_name }}

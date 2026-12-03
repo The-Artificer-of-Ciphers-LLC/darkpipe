@@ -4,13 +4,65 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run all preflight checks and multi-arch builds without pushing images or creating a release'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   packages: write
   contents: write
 
 jobs:
+  # Checkpoint 1: Preflight validation & upstream container inspection
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache: false
+
+      - name: Run Go vet and tests across all modules
+        run: |
+          go vet ./... && go test ./...
+          (cd deploy/setup && go vet ./... && go test ./...)
+          (cd home-device/profiles && go vet ./... && go test ./...)
+
+      - name: Run security, Podman compatibility, and log redaction checks
+        run: |
+          bash scripts/verify-container-security.sh
+          bash scripts/verify-podman-compat.sh
+          bash scripts/verify-log-redaction.sh
+
+      - name: Validate Docker Compose configurations
+        run: |
+          docker compose -f cloud-relay/docker-compose.yml config --quiet
+          docker compose -f cloud-relay/certbot/docker-compose.certbot.yml config --quiet
+          docker compose -f home-device/docker-compose.yml config --quiet
+
+      - name: Run upstream container checker unit tests
+        run: python3 -m unittest scripts/test_check_upstream_containers.py
+
+      - name: Inspect upstream containers and changelogs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/check-upstream-containers.py --mode preflight --markdown-out upstream-report.md --json-out upstream-report.json
+
+      - name: Upload upstream container report
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-container-report
+          path: upstream-report.md
+
+  # Checkpoint 2: Parallel binary and multi-arch container builds
   build-setup-tool:
+    needs: [preflight]
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -42,10 +94,11 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }}
+          name: bin-darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }}
           path: deploy/setup/darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }}
 
   build-dns-tool:
+    needs: [preflight]
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -76,10 +129,11 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dns-setup-${{ matrix.os }}-${{ matrix.arch }}
+          name: bin-dns-setup-${{ matrix.os }}-${{ matrix.arch }}
           path: dns-setup-${{ matrix.os }}-${{ matrix.arch }}
 
   build-profile-server:
+    needs: [preflight]
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -111,20 +165,39 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: profile-server-${{ matrix.os }}-${{ matrix.arch }}
+          name: bin-profile-server-${{ matrix.os }}-${{ matrix.arch }}
           path: home-device/profiles/profile-server-${{ matrix.os }}-${{ matrix.arch }}
 
-  publish-release:
+  build-images:
+    needs: [preflight]
+    uses: ./.github/workflows/build-prebuilt.yml
+    with:
+      push: ${{ github.event_name == 'push' }}
+      tag: ${{ github.ref_name }}
+    permissions:
+      packages: write
+      contents: read
+
+  # Checkpoint 3: Verify binaries & multi-arch GHCR manifests, then stage draft release
+  verify-and-stage-draft:
+    needs: [build-setup-tool, build-dns-tool, build-profile-server, build-images]
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
-    needs: [build-setup-tool, build-dns-tool, build-profile-server]
     steps:
       - uses: actions/checkout@v5
 
-      - name: Download all release artifacts
+      - name: Download binary release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: 'bin-*'
           path: release-assets
           merge-multiple: true
+
+      - name: Download upstream container report
+        uses: actions/download-artifact@v4
+        with:
+          name: upstream-container-report
+          path: upstream-report
 
       - name: Verify binaries and generate checksums
         run: |
@@ -141,7 +214,38 @@ jobs:
           (cd release-assets && sha256sum darkpipe-setup-* dns-setup-* profile-server-* > SHA256SUMS.txt)
           ls -lh release-assets/
 
-      - name: Create draft release, upload assets, and publish
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify all 5 GHCR multi-arch images
+        run: |
+          TAG="${{ github.ref_name }}"
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          IMAGES=(
+            "ghcr.io/${REPO_LOWER}/cloud-relay:${TAG}"
+            "ghcr.io/${REPO_LOWER}/home-stalwart:${TAG}-default"
+            "ghcr.io/${REPO_LOWER}/home-maddy:${TAG}-maddy"
+            "ghcr.io/${REPO_LOWER}/home-postfix-dovecot:${TAG}-conservative"
+            "ghcr.io/${REPO_LOWER}/home-profile-server:${TAG}"
+          )
+          for img in "${IMAGES[@]}"; do
+            echo "Inspecting $img..."
+            MANIFEST=$(docker buildx imagetools inspect "$img")
+            if ! echo "$MANIFEST" | grep -q "linux/amd64"; then
+              echo "Missing linux/amd64 manifest for $img" >&2
+              exit 1
+            fi
+            if ! echo "$MANIFEST" | grep -q "linux/arm64"; then
+              echo "Missing linux/arm64 manifest for $img" >&2
+              exit 1
+            fi
+            echo "Verified multi-arch (linux/amd64, linux/arm64): $img"
+          done
+
+      - name: Stage draft release and verify 13 uploaded assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -190,8 +294,14 @@ jobs:
           **Custom builds:**
           Fork this repository and trigger the "Build Custom Stack" workflow with your component selection.
 
-          ### What's Changed
           EOF
+
+          if [ -s upstream-report/upstream-report.md ]; then
+            cat upstream-report/upstream-report.md >> release-body.md
+            echo "" >> release-body.md
+          fi
+
+          echo "### What's Changed" >> release-body.md
 
           CREATE_ARGS=(
             "$TAG"
@@ -209,4 +319,36 @@ jobs:
 
           gh release create "${CREATE_ARGS[@]}"
           gh release upload "$TAG" --repo "${{ github.repository }}" release-assets/* --clobber
+
+          gh release view "$TAG" --repo "${{ github.repository }}" --json assets | python3 -c "
+          import sys, json
+          data = json.load(sys.stdin)
+          assets = data.get('assets', [])
+          assert len(assets) == 13, f'Expected 13 assets, got {len(assets)}'
+          empty = [a['name'] for a in assets if a.get('size', 0) <= 0]
+          assert not empty, f'Empty assets found: {empty}'
+          print(f'Verified {len(assets)} non-empty release assets on draft release')
+          "
+
+  # Checkpoint 4: Publish release only after all checks, builds, and draft staging succeed
+  publish-release:
+    needs: [verify-and-stage-draft]
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-verify draft release and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft,assets | python3 -c "
+          import sys, json
+          data = json.load(sys.stdin)
+          assert data.get('isDraft') is True, 'Expected release to be in draft state'
+          assets = data.get('assets', [])
+          assert len(assets) == 13, f'Expected 13 assets, got {len(assets)}'
+          empty = [a['name'] for a in assets if a.get('size', 0) <= 0]
+          assert not empty, f'Empty assets found: {empty}'
+          print(f'Draft release verified with {len(assets)} assets; publishing...')
+          "
           gh release edit "$TAG" --repo "${{ github.repository }}" --draft=false
