@@ -5,6 +5,10 @@
 package apppassword
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -32,4 +36,46 @@ type Store interface {
 	// Verify checks if a plain password is valid for the given email.
 	// Returns true if valid, updates LastUsedAt on success.
 	Verify(email, plainPassword string) (bool, error)
+}
+
+// writePasswdFile atomically writes an auth password file in `email:{SCHEME}hash` format.
+func writePasswdFile(path, scheme string, passwords []AppPassword) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("mkdir: %w", err)
+	}
+
+	var b strings.Builder
+	for _, pw := range passwords {
+		fmt.Fprintf(&b, "%s:%s%s\n", pw.Email, scheme, pw.HashedPassword)
+	}
+
+	tmp, err := os.CreateTemp(dir, ".app-passwords-*")
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if _, err := tmp.WriteString(b.String()); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp file: %w", err)
+	}
+	if err := tmp.Chmod(0644); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp file: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("rename temp file: %w", err)
+	}
+	cleanup = false
+	return nil
 }

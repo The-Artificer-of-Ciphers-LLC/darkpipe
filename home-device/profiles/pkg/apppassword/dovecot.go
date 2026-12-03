@@ -16,11 +16,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// DovecotStore implements Store using a JSON file.
+// DovecotStore implements Store using a JSON file and a Dovecot passwd-file.
 // Used for Postfix+Dovecot backend.
 type DovecotStore struct {
-	FilePath string
-	mu       sync.RWMutex
+	FilePath       string
+	PasswdFilePath string
+	mu             sync.RWMutex
 }
 
 type dovecotStorage struct {
@@ -32,7 +33,17 @@ func NewDovecotStore(filePath string) *DovecotStore {
 	if filePath == "" {
 		filePath = "/data/app-passwords.json"
 	}
-	return &DovecotStore{FilePath: filePath}
+	return &DovecotStore{
+		FilePath:       filePath,
+		PasswdFilePath: filepath.Join(filepath.Dir(filePath), "dovecot-app-passwords"),
+	}
+}
+
+func (d *DovecotStore) passwdFilePath() string {
+	if d.PasswdFilePath != "" {
+		return d.PasswdFilePath
+	}
+	return filepath.Join(filepath.Dir(d.FilePath), "dovecot-app-passwords")
 }
 
 func (d *DovecotStore) load() (*dovecotStorage, error) {
@@ -117,6 +128,9 @@ func (d *DovecotStore) Create(email, deviceName, plainPassword string) (*AppPass
 	if err := d.save(storage); err != nil {
 		return nil, fmt.Errorf("save storage: %w", err)
 	}
+	if err := writePasswdFile(d.passwdFilePath(), "{BLF-CRYPT}", storage.Passwords); err != nil {
+		return nil, fmt.Errorf("sync dovecot passwd-file: %w", err)
+	}
 
 	return appPassword, nil
 }
@@ -161,6 +175,9 @@ func (d *DovecotStore) Revoke(id string) error {
 
 	if err := d.save(storage); err != nil {
 		return fmt.Errorf("save storage: %w", err)
+	}
+	if err := writePasswdFile(d.passwdFilePath(), "{BLF-CRYPT}", storage.Passwords); err != nil {
+		return fmt.Errorf("sync dovecot passwd-file: %w", err)
 	}
 
 	return nil

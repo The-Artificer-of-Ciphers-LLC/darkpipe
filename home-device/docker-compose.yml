@@ -96,6 +96,7 @@ services:
       - ./maddy/aliases:/etc/maddy-defaults/aliases:ro
       - ./maddy/setup-users.sh:/data/setup-users.sh:ro
       - mail-data:/data
+      - profile-data:/etc/darkpipe-app-passwords:ro
     environment:
       - MAIL_DOMAIN=${MAIL_DOMAIN:-example.com}
       - MAIL_HOSTNAME=${MAIL_HOSTNAME:-mail.example.com}
@@ -150,6 +151,7 @@ services:
       - ./postfix-dovecot/dovecot/users:/etc/darkpipe-config/dovecot-users:ro
       - mail-data:/var/mail/vhosts
       - mail-config:/etc/postfix-dovecot
+      - profile-data:/etc/darkpipe-app-passwords:ro
     environment:
       - MAIL_DOMAIN=${MAIL_DOMAIN:-example.com}
       - MAIL_HOSTNAME=${MAIL_HOSTNAME:-mail.example.com}

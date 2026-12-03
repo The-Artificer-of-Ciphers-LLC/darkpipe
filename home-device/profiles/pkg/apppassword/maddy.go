@@ -16,11 +16,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// MaddyStore implements Store using a JSON file.
+// MaddyStore implements Store using a JSON file and a Maddy pass_table file.
 // Used for Maddy backend.
 type MaddyStore struct {
-	FilePath string
-	mu       sync.RWMutex
+	FilePath       string
+	PasswdFilePath string
+	mu             sync.RWMutex
 }
 
 type maddyStorage struct {
@@ -32,7 +33,17 @@ func NewMaddyStore(filePath string) *MaddyStore {
 	if filePath == "" {
 		filePath = "/data/app-passwords.json"
 	}
-	return &MaddyStore{FilePath: filePath}
+	return &MaddyStore{
+		FilePath:       filePath,
+		PasswdFilePath: filepath.Join(filepath.Dir(filePath), "maddy-app-passwords"),
+	}
+}
+
+func (m *MaddyStore) passwdFilePath() string {
+	if m.PasswdFilePath != "" {
+		return m.PasswdFilePath
+	}
+	return filepath.Join(filepath.Dir(m.FilePath), "maddy-app-passwords")
 }
 
 func (m *MaddyStore) load() (*maddyStorage, error) {
@@ -117,6 +128,9 @@ func (m *MaddyStore) Create(email, deviceName, plainPassword string) (*AppPasswo
 	if err := m.save(storage); err != nil {
 		return nil, fmt.Errorf("save storage: %w", err)
 	}
+	if err := writePasswdFile(m.passwdFilePath(), "{BCRYPT}", storage.Passwords); err != nil {
+		return nil, fmt.Errorf("sync maddy passwd-file: %w", err)
+	}
 
 	return appPassword, nil
 }
@@ -161,6 +175,9 @@ func (m *MaddyStore) Revoke(id string) error {
 
 	if err := m.save(storage); err != nil {
 		return fmt.Errorf("save storage: %w", err)
+	}
+	if err := writePasswdFile(m.passwdFilePath(), "{BCRYPT}", storage.Passwords); err != nil {
+		return fmt.Errorf("sync maddy passwd-file: %w", err)
 	}
 
 	return nil
