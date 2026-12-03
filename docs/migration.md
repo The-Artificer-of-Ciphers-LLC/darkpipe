@@ -128,7 +128,7 @@ Run with --apply to perform migration.
 If dry-run looks correct, run again with `--apply`:
 
 ```bash
-./darkpipe-setup-linux-amd64 migrate --apply
+./darkpipe-setup-linux-amd64 migrate --from <provider> --apply
 ```
 
 Progress display:
@@ -356,7 +356,7 @@ The wizard prompts for the IMAP host, port, TLS setting, username, and password.
 #### Generic IMAP Notes
 
 - **Test connectivity first**: `telnet imap.yourprovider.com 993` should connect
-- **TLS required**: use port 993 (implicit TLS) or 143 with STARTTLS — the wizard asks which
+- **TLS required**: use port 993 with implicit/direct TLS (`UseTLS=true`). STARTTLS on port 143 is not currently supported.
 - **Folder names**: generic provider folder names are copied as-is
 
 ## Troubleshooting

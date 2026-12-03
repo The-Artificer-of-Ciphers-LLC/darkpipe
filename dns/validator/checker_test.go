@@ -516,6 +516,60 @@ func TestCheckAll_SomeFailures(t *testing.T) {
 	}
 }
 
+func (m *mockDNSServer) addCNAMEHandler(domain, target string) {
+	fqdn := dns.Fqdn(domain)
+	if m.handlers[fqdn] == nil {
+		m.handlers[fqdn] = make(map[uint16]func(*dns.Msg) *dns.Msg)
+	}
+	m.handlers[fqdn][dns.TypeCNAME] = func(r *dns.Msg) *dns.Msg {
+		msg := new(dns.Msg)
+		msg.SetReply(r)
+		if target != "" {
+			msg.Answer = append(msg.Answer, &dns.CNAME{
+				Hdr: dns.RR_Header{
+					Name:   fqdn,
+					Rrtype: dns.TypeCNAME,
+					Class:  dns.ClassINET,
+					Ttl:    300,
+				},
+				Target: dns.Fqdn(target),
+			})
+		}
+		return msg
+	}
+}
+
+func TestCheckAutodiscoverCNAMEs_TargetValidation(t *testing.T) {
+	mock := newMockDNSServer()
+	defer mock.stop()
+	if err := mock.start(); err != nil {
+		t.Fatalf("Failed to start mock DNS server: %v", err)
+	}
+
+	mock.addCNAMEHandler("autoconfig.example.com", "mail.example.com")
+	mock.addCNAMEHandler("autodiscover.example.com", "mail.example.com")
+
+	checker := NewChecker([]string{mock.addr})
+
+	// Matching target (without trailing dot vs FQDN response with trailing dot)
+	res := checker.CheckAutodiscoverCNAMEs(context.Background(), "example.com", "mail.example.com")
+	if !res.Pass {
+		t.Fatalf("expected pass for matching target, got error: %s", res.Error)
+	}
+
+	// Matching target when expectedTarget also has trailing dot
+	res = checker.CheckAutodiscoverCNAMEs(context.Background(), "example.com", "mail.example.com.")
+	if !res.Pass {
+		t.Fatalf("expected pass for matching target with trailing dot, got error: %s", res.Error)
+	}
+
+	// Mismatched target
+	res = checker.CheckAutodiscoverCNAMEs(context.Background(), "example.com", "other.example.com")
+	if res.Pass {
+		t.Fatal("expected failure when CNAME target does not match expectedTarget")
+	}
+}
+
 func TestNewChecker_DefaultServers(t *testing.T) {
 	checker := NewChecker(nil)
 	if len(checker.servers) != 2 {

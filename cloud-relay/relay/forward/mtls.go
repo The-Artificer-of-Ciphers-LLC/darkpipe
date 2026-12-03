@@ -5,9 +5,11 @@
 package forward
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"net"
 
 	"github.com/darkpipe/darkpipe/transport/mtls/client"
 	"github.com/emersion/go-smtp"
@@ -32,15 +34,23 @@ func NewMTLSForwarder(caCert, clientCert, clientKey, homeAddr string) (*MTLSForw
 	}, nil
 }
 
-// Forward sends the mail envelope via mTLS connection to home device's SMTP server.
+// Forward sends the mail envelope via mTLS connection to home device's SMTP server,
+// reconnecting with exponential backoff via MaintainConnection if the connection fails.
 func (f *MTLSForwarder) Forward(ctx context.Context, from string, to []string, data io.Reader) error {
-	// Establish mTLS connection
-	conn, err := f.mtlsClient.Connect(ctx)
+	payload, err := io.ReadAll(data)
 	if err != nil {
+		return fmt.Errorf("read message data: %w", err)
+	}
+
+	if err := f.mtlsClient.MaintainConnection(ctx, func(conn net.Conn) error {
+		return f.sendOverConn(conn, from, to, bytes.NewReader(payload))
+	}); err != nil {
 		return fmt.Errorf("mTLS connect: %w", err)
 	}
-	defer conn.Close()
+	return nil
+}
 
+func (f *MTLSForwarder) sendOverConn(conn net.Conn, from string, to []string, data io.Reader) error {
 	// Create SMTP client over the mTLS connection
 	smtpClient := smtp.NewClient(conn)
 	defer smtpClient.Close()

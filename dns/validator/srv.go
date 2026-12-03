@@ -7,6 +7,7 @@ package validator
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/miekg/dns"
 )
@@ -223,6 +224,32 @@ func (c *Checker) CheckAutodiscoverCNAMEs(ctx context.Context, domain, expectedT
 			Actual:     "No CNAME record found",
 			Pass:       false,
 			Error:      "autodiscover CNAME record not found",
+		}
+	}
+
+	wantTarget := strings.TrimSuffix(expectedTarget, ".")
+	if wantTarget != "" {
+		gotAutoconfig := strings.TrimSuffix(autoconfigTarget, ".")
+		if !strings.EqualFold(gotAutoconfig, wantTarget) {
+			return CheckResult{
+				RecordType: "CNAME",
+				Name:       autoconfigDomain,
+				Expected:   fmt.Sprintf("CNAME to %s", wantTarget),
+				Actual:     gotAutoconfig,
+				Pass:       false,
+				Error:      fmt.Sprintf("autoconfig CNAME target mismatch: got %s, expected %s", gotAutoconfig, wantTarget),
+			}
+		}
+		gotAutodiscover := strings.TrimSuffix(autodiscoverTarget, ".")
+		if !strings.EqualFold(gotAutodiscover, wantTarget) {
+			return CheckResult{
+				RecordType: "CNAME",
+				Name:       autodiscoverDomain,
+				Expected:   fmt.Sprintf("CNAME to %s", wantTarget),
+				Actual:     gotAutodiscover,
+				Pass:       false,
+				Error:      fmt.Sprintf("autodiscover CNAME target mismatch: got %s, expected %s", gotAutodiscover, wantTarget),
+			}
 		}
 	}
 

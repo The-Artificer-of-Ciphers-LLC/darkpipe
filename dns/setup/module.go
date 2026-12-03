@@ -54,9 +54,11 @@ type AuthTestInput struct {
 }
 
 type Plan struct {
-	Domain   string
-	Selector string
-	Records  records.AllRecords
+	Domain        string
+	RelayHostname string
+	RelayIP       string
+	Selector      string
+	Records       records.AllRecords
 }
 
 type ApplyResult struct {
@@ -143,7 +145,13 @@ func (m *DefaultModule) Plan(ctx context.Context, in PlanInput) (*Plan, *rsa.Pri
 		AutodiscoverCNAMEs: records.GenerateAutodiscoverCNAME(in.Domain, in.RelayHostname),
 	}
 
-	return &Plan{Domain: in.Domain, Selector: selector, Records: allRecords}, privateKey, nil
+	return &Plan{
+		Domain:        in.Domain,
+		RelayHostname: in.RelayHostname,
+		RelayIP:       in.RelayIP,
+		Selector:      selector,
+		Records:       allRecords,
+	}, privateKey, nil
 }
 
 func (m *DefaultModule) Apply(ctx context.Context, plan *Plan) (*ApplyResult, error) {
@@ -229,6 +237,13 @@ func flattenRecords(plan *Plan) []provider.Record {
 	}
 	mxP := plan.Records.MX.Priority
 	recs = append(recs, provider.Record{Type: "MX", Name: plan.Records.MX.Domain, Content: plan.Records.MX.Hostname, TTL: ttl, Priority: &mxP})
+	relayHost := plan.RelayHostname
+	if relayHost == "" {
+		relayHost = plan.Records.MX.Hostname
+	}
+	if relayHost != "" && plan.RelayIP != "" {
+		recs = append(recs, provider.Record{Type: "A", Name: relayHost, Content: plan.RelayIP, TTL: ttl})
+	}
 	for _, c := range plan.Records.AutodiscoverCNAMEs {
 		recs = append(recs, provider.Record{Type: "CNAME", Name: c.Name, Content: c.Target, TTL: ttl})
 	}

@@ -52,10 +52,16 @@ func TestCalendarOptionsForNonStalwart(t *testing.T) {
 }
 
 func TestSetupCompleteMessage(t *testing.T) {
-	message := setupCompleteMessage("example.com")
+	message := setupCompleteMessage("example.com", "secret-24-char-password!")
 
-	if !strings.Contains(message, "darkpipe-dns-setup --domain example.com") {
+	if !strings.Contains(message, "dns-setup --domain example.com") {
 		t.Fatalf("message should include DNS setup command, got %q", message)
+	}
+	if strings.Contains(message, "darkpipe-dns-setup") {
+		t.Fatalf("message should not reference old darkpipe-dns-setup name, got %q", message)
+	}
+	if !strings.Contains(message, "secret-24-char-password!") {
+		t.Fatalf("message should include generated admin password, got %q", message)
 	}
 	if !strings.Contains(message, "docker compose up -d") {
 		t.Fatalf("message should include compose start command, got %q", message)

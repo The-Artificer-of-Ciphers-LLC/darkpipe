@@ -195,7 +195,7 @@ All DarkPipe volumes are created in your dataset path (`/mnt/pool/apps/darkpipe`
 
 **Options:**
 1. **Upgrade to 24.10+** (recommended)
-2. **Use Jailbait plugin** to run Docker inside a VM
+2. **Use Jailmaker plugin** to run Docker inside a VM
 3. **Deploy on a separate Linux VM** on the same TrueNAS host
 
 If upgrading is not possible, see the [Proxmox LXC guide](proxmox-lxc.md) for running DarkPipe in a container on the same physical hardware.
@@ -263,7 +263,7 @@ If upgrading is not possible, see the [Proxmox LXC guide](proxmox-lxc.md) for ru
 
 ## Next Steps
 
-1. **Configure DNS**: Set up DKIM, SPF, DMARC (see Phase 4 guide)
+1. **Configure DNS**: Set up DKIM, SPF, DMARC (see [DNS Setup Reference](../../docs/reference/cli.md#dns-setup))
 2. **Test mail flow**: Send test email from Gmail to your@domain.com
 3. **Set up replication**: Replicate dataset to backup pool or remote TrueNAS
 4. **Monitor logs**: Apps → DarkPipe → Logs
@@ -279,5 +279,5 @@ For Podman deployment on supported platforms, see the [Podman Platform Guide](po
 - [Podman Platform Guide](podman.md) - Podman deployment (for supported platforms)
 - [Raspberry Pi Guide](raspberry-pi.md) - Alternative home server platform
 - [Unraid Guide](unraid.md) - Similar NAS platform
-- [DarkPipe Setup Tool](../setup/) - Interactive configuration wizard
+- [DarkPipe Setup Tool](../setup/README.md) - Interactive configuration wizard
 - [TrueNAS Custom Apps Docs](https://www.truenas.com/docs/truenasapps/usingcustomapp/)

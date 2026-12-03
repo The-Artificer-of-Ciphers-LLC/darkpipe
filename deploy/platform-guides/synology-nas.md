@@ -323,7 +323,7 @@ Upgrade to DSM 7.2+ for native Compose v2 support.
 
 ## Next Steps
 
-1. **Configure DNS**: Set up DKIM, SPF, DMARC (see Phase 4 guide)
+1. **Configure DNS**: Set up DKIM, SPF, DMARC (see [DNS Setup Reference](../../docs/reference/cli.md#dns-setup))
 2. **Test mail flow**: Send test email from Gmail to your@domain.com
 3. **Set up backups**: Configure Hyper Backup task for darkpipe folder
 4. **Monitor logs**: Container Manager → Container → Logs
@@ -339,5 +339,5 @@ For Podman deployment on supported platforms, see the [Podman Platform Guide](po
 - [Podman Platform Guide](podman.md) - Podman deployment (for supported platforms)
 - [Raspberry Pi Guide](raspberry-pi.md) - Alternative home server platform
 - [TrueNAS Scale Guide](truenas-scale.md) - Similar NAS platform
-- [DarkPipe Setup Tool](../setup/) - Interactive configuration wizard
+- [DarkPipe Setup Tool](../setup/README.md) - Interactive configuration wizard
 - [Synology Container Manager Docs](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_desc)
