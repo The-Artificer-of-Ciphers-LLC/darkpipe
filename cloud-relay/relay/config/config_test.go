@@ -381,3 +381,61 @@ func TestLoadFromEnv_OverflowEnabled_AllFields(t *testing.T) {
 		t.Errorf("OverflowUseSSL = false, want true")
 	}
 }
+
+func TestLoadFromEnv_EphemeralAndPostfixDefaults(t *testing.T) {
+	t.Setenv("RELAY_HOME_ADDR", "10.8.0.2:25")
+
+	cfg, err := LoadFromEnv()
+	if err != nil {
+		t.Fatalf("LoadFromEnv: %v", err)
+	}
+
+	if cfg.EphemeralCheckInterval != 60*time.Second {
+		t.Errorf("EphemeralCheckInterval = %v, want default 60s", cfg.EphemeralCheckInterval)
+	}
+	if cfg.PostfixLogPath != "/tmp/postfix-tls.log" {
+		t.Errorf("PostfixLogPath = %q, want default %q", cfg.PostfixLogPath, "/tmp/postfix-tls.log")
+	}
+	if cfg.PostfixQueueDir != "/var/spool/postfix" {
+		t.Errorf("PostfixQueueDir = %q, want default %q", cfg.PostfixQueueDir, "/var/spool/postfix")
+	}
+}
+
+func TestLoadFromEnv_EphemeralAndPostfixCustom(t *testing.T) {
+	t.Setenv("RELAY_HOME_ADDR", "10.8.0.2:25")
+	t.Setenv("RELAY_EPHEMERAL_CHECK_INTERVAL", "15")
+	t.Setenv("RELAY_POSTFIX_LOG_PATH", "/var/log/postfix-tls.log")
+	t.Setenv("RELAY_POSTFIX_QUEUE_DIR", "/custom/spool/postfix")
+
+	cfg, err := LoadFromEnv()
+	if err != nil {
+		t.Fatalf("LoadFromEnv: %v", err)
+	}
+
+	if cfg.EphemeralCheckInterval != 15*time.Second {
+		t.Errorf("EphemeralCheckInterval = %v, want 15s", cfg.EphemeralCheckInterval)
+	}
+	if cfg.PostfixLogPath != "/var/log/postfix-tls.log" {
+		t.Errorf("PostfixLogPath = %q, want %q", cfg.PostfixLogPath, "/var/log/postfix-tls.log")
+	}
+	if cfg.PostfixQueueDir != "/custom/spool/postfix" {
+		t.Errorf("PostfixQueueDir = %q, want %q", cfg.PostfixQueueDir, "/custom/spool/postfix")
+	}
+}
+
+func TestLoadFromEnv_EphemeralCheckIntervalInvalidFallsBackToDefault(t *testing.T) {
+	for _, val := range []string{"0", "-10", "not-an-int"} {
+		t.Run(val, func(t *testing.T) {
+			t.Setenv("RELAY_HOME_ADDR", "10.8.0.2:25")
+			t.Setenv("RELAY_EPHEMERAL_CHECK_INTERVAL", val)
+
+			cfg, err := LoadFromEnv()
+			if err != nil {
+				t.Fatalf("LoadFromEnv: %v", err)
+			}
+			if cfg.EphemeralCheckInterval != 60*time.Second {
+				t.Errorf("EphemeralCheckInterval = %v, want fallback 60s for %q", cfg.EphemeralCheckInterval, val)
+			}
+		})
+	}
+}

@@ -29,8 +29,11 @@ type Config struct {
 	WriteTimeout    time.Duration
 
 	// TLS monitoring and notifications
-	StrictModeEnabled bool
-	WebhookURL        string
+	StrictModeEnabled      bool
+	WebhookURL             string
+	PostfixLogPath         string
+	PostfixQueueDir        string
+	EphemeralCheckInterval time.Duration
 
 	// Queue configuration (QUEUE-01, QUEUE-02, QUEUE-03)
 	QueueEnabled      bool   // QUEUE-03: false = reject when offline
@@ -64,8 +67,11 @@ func LoadFromEnv() (*Config, error) {
 		MaxMessageBytes:   getEnvInt64("RELAY_MAX_MESSAGE_BYTES", 50*1024*1024), // 50MB
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
-		StrictModeEnabled: getEnvBool("RELAY_STRICT_MODE", false),
-		WebhookURL:        getEnv("RELAY_WEBHOOK_URL", ""),
+		StrictModeEnabled:      getEnvBool("RELAY_STRICT_MODE", false),
+		WebhookURL:             getEnv("RELAY_WEBHOOK_URL", ""),
+		PostfixLogPath:         getEnv("RELAY_POSTFIX_LOG_PATH", "/tmp/postfix-tls.log"),
+		PostfixQueueDir:        getEnv("RELAY_POSTFIX_QUEUE_DIR", "/var/spool/postfix"),
+		EphemeralCheckInterval: time.Duration(getPositiveEnvInt64("RELAY_EPHEMERAL_CHECK_INTERVAL", 60)) * time.Second,
 		QueueEnabled:      getEnvBool("RELAY_QUEUE_ENABLED", true),                                 // Enabled by default
 		QueueKeyPath:      getEnv("RELAY_QUEUE_KEY_PATH", "/data/queue-keys/identity"),         // Default path
 		QueueMaxRAMBytes:  getEnvInt64("RELAY_QUEUE_MAX_RAM", 200*1024*1024),                   // 200MB
@@ -126,6 +132,14 @@ func getEnvInt64(key string, defaultValue int64) int64 {
 	}
 	value, err := strconv.ParseInt(valueStr, 10, 64)
 	if err != nil {
+		return defaultValue
+	}
+	return value
+}
+
+func getPositiveEnvInt64(key string, defaultValue int64) int64 {
+	value := getEnvInt64(key, defaultValue)
+	if value <= 0 {
 		return defaultValue
 	}
 	return value

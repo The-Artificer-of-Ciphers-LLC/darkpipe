@@ -6,10 +6,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
+	"os"
 	"time"
 
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/config"
+	"github.com/darkpipe/darkpipe/cloud-relay/relay/ephemeral"
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/forward"
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/notify"
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/queue"
@@ -32,19 +35,23 @@ type relayRuntime struct {
 	notifier           notify.Notifier
 	transportForwarder forward.Forwarder
 	processorCancel    context.CancelFunc
+	ephemeralCancel    context.CancelFunc
+	tlsMonitorCancel   context.CancelFunc
 }
 
 type relayRuntimeFactories struct {
-	newWebhookNotifier func(string) notify.Notifier
-	newMultiNotifier   func(...notify.Notifier) notify.Notifier
-	newStrictMode      func(bool) strictMode
-	newMTLSForwarder   func(string, string, string, string) (forward.Forwarder, error)
-	newWireGuard       func(string) forward.Forwarder
-	newMessageQueue    func(queue.QueueConfig) (*queue.MessageQueue, error)
-	newOverflowStorage func(string, string, string, string, bool) (*queue.OverflowStorage, error)
-	newQueuedForwarder func(forward.Forwarder, *queue.MessageQueue, bool) forward.Forwarder
-	newSMTPServer      func(forward.Forwarder, *config.Config) relayServer
-	startProcessor     func(context.Context, *queue.MessageQueue, forward.Forwarder, time.Duration)
+	newWebhookNotifier    func(string) notify.Notifier
+	newMultiNotifier      func(...notify.Notifier) notify.Notifier
+	newStrictMode         func(bool) strictMode
+	newMTLSForwarder      func(string, string, string, string) (forward.Forwarder, error)
+	newWireGuard          func(string) forward.Forwarder
+	newMessageQueue       func(queue.QueueConfig) (*queue.MessageQueue, error)
+	newOverflowStorage    func(string, string, string, string, bool) (*queue.OverflowStorage, error)
+	newQueuedForwarder    func(forward.Forwarder, *queue.MessageQueue, bool) forward.Forwarder
+	newSMTPServer         func(forward.Forwarder, *config.Config) relayServer
+	startProcessor        func(context.Context, *queue.MessageQueue, forward.Forwarder, time.Duration)
+	startEphemeralWatcher func(context.Context, time.Duration, string, func(ephemeral.VerifyResult))
+	startTLSMonitor       func(context.Context, string, notify.Notifier)
 }
 
 func newRelayRuntime(cfg *config.Config) (*relayRuntime, error) {
@@ -70,6 +77,9 @@ func newRelayRuntimeWithFactories(cfg *config.Config, factories relayRuntimeFact
 		return nil, err
 	}
 
+	ephemeralCancel := startEphemeralWatcher(cfg, factories, notifier)
+	tlsMonitorCancel := startTLSMonitor(cfg, factories, notifier)
+
 	server := factories.newSMTPServer(activeForwarder, cfg)
 	log.Printf("Relay daemon listening on %s (forwarding to %s via %s)", cfg.ListenAddr, cfg.HomeDeviceAddr, cfg.TransportType)
 
@@ -78,6 +88,8 @@ func newRelayRuntimeWithFactories(cfg *config.Config, factories relayRuntimeFact
 		notifier:           notifier,
 		transportForwarder: transportForwarder,
 		processorCancel:    processorCancel,
+		ephemeralCancel:    ephemeralCancel,
+		tlsMonitorCancel:   tlsMonitorCancel,
 	}, nil
 }
 
@@ -94,6 +106,18 @@ func (r *relayRuntime) Shutdown(ctx context.Context) error {
 }
 
 func (r *relayRuntime) Close() error {
+	if r.ephemeralCancel != nil {
+		r.ephemeralCancel()
+		r.ephemeralCancel = nil
+	}
+	if r.tlsMonitorCancel != nil {
+		r.tlsMonitorCancel()
+		r.tlsMonitorCancel = nil
+	}
+	if r.processorCancel != nil {
+		r.processorCancel()
+		r.processorCancel = nil
+	}
 	var firstErr error
 	if r.notifier != nil {
 		if err := r.notifier.Close(); err != nil && firstErr == nil {
@@ -110,15 +134,136 @@ func (r *relayRuntime) Close() error {
 
 func buildNotifier(cfg *config.Config, factories relayRuntimeFactories) notify.Notifier {
 	if cfg.WebhookURL == "" {
-		log.Println("TLS monitor ready (will be activated via entrypoint.sh)")
 		return &noopNotifier{}
 	}
 
 	log.Printf("Enabling webhook notifications to %s", cfg.WebhookURL)
 	webhookNotifier := factories.newWebhookNotifier(cfg.WebhookURL)
-	notifier := factories.newMultiNotifier(webhookNotifier)
-	log.Println("TLS monitor ready (will be activated via entrypoint.sh)")
-	return notifier
+	return factories.newMultiNotifier(webhookNotifier)
+}
+
+func startEphemeralWatcher(
+	cfg *config.Config,
+	factories relayRuntimeFactories,
+	notifier notify.Notifier,
+) context.CancelFunc {
+	interval := cfg.EphemeralCheckInterval
+	if interval <= 0 {
+		interval = 60 * time.Second
+	}
+	queueDir := cfg.PostfixQueueDir
+	if queueDir == "" {
+		queueDir = "/var/spool/postfix"
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	log.Printf("Starting ephemeral storage watcher (interval=%s, queue_dir=%s)", interval, queueDir)
+	factories.startEphemeralWatcher(ctx, interval, queueDir, func(result ephemeral.VerifyResult) {
+		log.Printf("ALERT: Ephemeral storage verification failed: %d violation(s) in %s", len(result.Violations), queueDir)
+		if notifier != nil {
+			_ = notifier.Send(ctx, notify.Event{
+				Type:      "ephemeral_violation",
+				Domain:    "localhost",
+				Message:   fmt.Sprintf("Ephemeral storage check found %d persisted mail file(s)", len(result.Violations)),
+				Timestamp: time.Now().UTC(),
+				Details: map[string]string{
+					"queue_dir":       queueDir,
+					"violation_count": fmt.Sprintf("%d", len(result.Violations)),
+				},
+			})
+		}
+	})
+	return cancel
+}
+
+func startTLSMonitor(
+	cfg *config.Config,
+	factories relayRuntimeFactories,
+	notifier notify.Notifier,
+) context.CancelFunc {
+	logPath := cfg.PostfixLogPath
+	if logPath == "" {
+		logPath = "/tmp/postfix-tls.log"
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	log.Printf("Starting TLS monitor (log_path=%s)", logPath)
+	factories.startTLSMonitor(ctx, logPath, notifier)
+	return cancel
+}
+
+func runTLSMonitor(ctx context.Context, logPath string, notifier notify.Notifier, pollInterval time.Duration) {
+	reader := newTailFileReader(ctx, logPath, pollInterval)
+	defer reader.Close()
+
+	monitor := tls.NewTLSMonitor(reader, notifier)
+	if err := monitor.Monitor(ctx); err != nil {
+		log.Printf("TLS monitor stopped with error: %v", err)
+	}
+}
+
+type tailFileReader struct {
+	ctx          context.Context
+	path         string
+	pollInterval time.Duration
+	file         *os.File
+}
+
+func newTailFileReader(ctx context.Context, path string, pollInterval time.Duration) *tailFileReader {
+	if pollInterval <= 0 {
+		pollInterval = 250 * time.Millisecond
+	}
+	return &tailFileReader{
+		ctx:          ctx,
+		path:         path,
+		pollInterval: pollInterval,
+	}
+}
+
+func (t *tailFileReader) Read(p []byte) (int, error) {
+	for {
+		if t.ctx.Err() != nil {
+			return 0, io.EOF
+		}
+
+		if t.file == nil {
+			f, err := os.Open(t.path)
+			if err != nil {
+				select {
+				case <-t.ctx.Done():
+					return 0, io.EOF
+				case <-time.After(t.pollInterval):
+					continue
+				}
+			}
+			t.file = f
+		}
+
+		n, err := t.file.Read(p)
+		if n > 0 {
+			return n, nil
+		}
+		if err == io.EOF {
+			select {
+			case <-t.ctx.Done():
+				return 0, io.EOF
+			case <-time.After(t.pollInterval):
+				continue
+			}
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+}
+
+func (t *tailFileReader) Close() error {
+	if t.file != nil {
+		err := t.file.Close()
+		t.file = nil
+		return err
+	}
+	return nil
 }
 
 func applyStrictMode(cfg *config.Config, factories relayRuntimeFactories) {
@@ -246,6 +391,16 @@ func (f relayRuntimeFactories) withDefaults() relayRuntimeFactories {
 	if f.startProcessor == nil {
 		f.startProcessor = func(ctx context.Context, msgQueue *queue.MessageQueue, transport forward.Forwarder, interval time.Duration) {
 			go msgQueue.StartProcessor(ctx, transport, interval)
+		}
+	}
+	if f.startEphemeralWatcher == nil {
+		f.startEphemeralWatcher = func(ctx context.Context, interval time.Duration, queueDir string, alertFunc func(ephemeral.VerifyResult)) {
+			go ephemeral.WatchAndVerify(ctx, interval, queueDir, alertFunc)
+		}
+	}
+	if f.startTLSMonitor == nil {
+		f.startTLSMonitor = func(ctx context.Context, logPath string, notifier notify.Notifier) {
+			go runTLSMonitor(ctx, logPath, notifier, 250*time.Millisecond)
 		}
 	}
 	return f

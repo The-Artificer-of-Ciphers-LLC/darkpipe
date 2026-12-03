@@ -7,11 +7,17 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/config"
+	"github.com/darkpipe/darkpipe/cloud-relay/relay/ephemeral"
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/forward"
+	"github.com/darkpipe/darkpipe/cloud-relay/relay/notify"
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/queue"
 )
 
@@ -256,4 +262,154 @@ func (s *fakeStrictMode) GeneratePolicyMap() error {
 
 func (s *fakeStrictMode) ApplyToPostfix() error {
 	return s.applyErr
+}
+
+type fakeNotifier struct {
+	mu     sync.Mutex
+	events []notify.Event
+	closed bool
+}
+
+func (n *fakeNotifier) Send(ctx context.Context, event notify.Event) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.events = append(n.events, event)
+	return nil
+}
+
+func (n *fakeNotifier) Close() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.closed = true
+	return nil
+}
+
+func (n *fakeNotifier) Events() []notify.Event {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := make([]notify.Event, len(n.events))
+	copy(out, n.events)
+	return out
+}
+
+func TestNewRelayRuntime_StartsEphemeralWatcherAndTLSMonitorAndCancelsOnClose(t *testing.T) {
+	cfg := testRelayConfig()
+	cfg.QueueEnabled = false
+	cfg.WebhookURL = "https://webhook.example.test/alert"
+	cfg.EphemeralCheckInterval = 15 * time.Second
+	cfg.PostfixQueueDir = "/custom/spool/postfix"
+	cfg.PostfixLogPath = "/custom/postfix-tls.log"
+
+	notifier := &fakeNotifier{}
+	var ephemeralCtx context.Context
+	var gotInterval time.Duration
+	var gotQueueDir string
+	var gotAlertFunc func(ephemeral.VerifyResult)
+	var tlsCtx context.Context
+	var gotLogPath string
+
+	runtime, err := newRelayRuntimeWithFactories(cfg, relayRuntimeFactories{
+		newWebhookNotifier: func(url string) notify.Notifier {
+			return notifier
+		},
+		newMultiNotifier: func(notifiers ...notify.Notifier) notify.Notifier {
+			return notifier
+		},
+		newWireGuard: func(homeAddr string) forward.Forwarder {
+			return &fakeForwarder{name: "wireguard"}
+		},
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config) relayServer {
+			return &fakeRelayServer{}
+		},
+		startEphemeralWatcher: func(ctx context.Context, interval time.Duration, queueDir string, alertFunc func(ephemeral.VerifyResult)) {
+			ephemeralCtx = ctx
+			gotInterval = interval
+			gotQueueDir = queueDir
+			gotAlertFunc = alertFunc
+		},
+		startTLSMonitor: func(ctx context.Context, logPath string, n notify.Notifier) {
+			tlsCtx = ctx
+			gotLogPath = logPath
+		},
+	})
+	if err != nil {
+		t.Fatalf("newRelayRuntimeWithFactories() error: %v", err)
+	}
+
+	if gotInterval != 15*time.Second {
+		t.Fatalf("ephemeral interval = %s, want 15s", gotInterval)
+	}
+	if gotQueueDir != "/custom/spool/postfix" {
+		t.Fatalf("ephemeral queueDir = %q, want %q", gotQueueDir, "/custom/spool/postfix")
+	}
+	if gotLogPath != "/custom/postfix-tls.log" {
+		t.Fatalf("tls logPath = %q, want %q", gotLogPath, "/custom/postfix-tls.log")
+	}
+
+	gotAlertFunc(ephemeral.VerifyResult{
+		Clean: false,
+		Violations: []ephemeral.Violation{
+			{Path: "/custom/spool/postfix/deferred/123"},
+		},
+	})
+	events := notifier.Events()
+	if len(events) != 1 || events[0].Type != "ephemeral_violation" {
+		t.Fatalf("expected ephemeral_violation event, got %+v", events)
+	}
+
+	if err := runtime.Close(); err != nil {
+		t.Fatalf("Close() error: %v", err)
+	}
+	if ephemeralCtx == nil || ephemeralCtx.Err() == nil {
+		t.Fatal("ephemeral watcher context was not canceled on Close()")
+	}
+	if tlsCtx == nil || tlsCtx.Err() == nil {
+		t.Fatal("TLS monitor context was not canceled on Close()")
+	}
+}
+
+func TestRunTLSMonitor_TailsLogFileAndEmitsNotification(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "postfix-tls.log")
+	notifier := &fakeNotifier{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runTLSMonitor(ctx, logPath, notifier, 10*time.Millisecond)
+	}()
+
+	// Write log line after monitor has started (simulates Postfix starting after relay-daemon)
+	time.Sleep(25 * time.Millisecond)
+	line := "postfix/smtp[12345]: TLS is required, but was not offered by mail.example.com[1.2.3.4] for to=<alice@example.com>\n"
+	if err := os.WriteFile(logPath, []byte(line), 0644); err != nil {
+		t.Fatalf("WriteFile() error: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(notifier.Events()) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	events := notifier.Events()
+	if len(events) != 1 {
+		t.Fatalf("expected 1 TLS event, got %d", len(events))
+	}
+	if events[0].Type != "tls_failure" {
+		t.Errorf("event type = %q, want tls_failure", events[0].Type)
+	}
+	if strings.Contains(events[0].Details["log_line"], "alice@example.com") {
+		t.Errorf("expected redacted email in log_line, got %q", events[0].Details["log_line"])
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runTLSMonitor did not exit after context cancellation")
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/darkpipe/darkpipe/cloud-relay/relay/logutil"
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/notify"
 )
 
@@ -32,10 +33,16 @@ var (
 	tlsRequiredPattern = regexp.MustCompile(`TLS is required, but was not offered`)
 
 	// Pattern for certificate verification failures
-	tlsUntrustedPattern = regexp.MustCompile(`untrusted issuer|certificate verification failed`)
+	tlsUntrustedPattern = regexp.MustCompile(`untrusted issuer|certificate verification failed|Untrusted TLS connection`)
 
 	// Pattern for TLS handshake failures
 	tlsHandshakeFailPattern = regexp.MustCompile(`Cannot start TLS|TLS handshake failed`)
+
+	// Pattern for opportunistic plaintext fallback or TLS unavailability
+	tlsPlaintextFallbackPattern = regexp.MustCompile(`(?i)delivery temporarily suspended.*TLS|falling back to plaintext|retrying without TLS|TLS connection unavailable|does not offer TLS|STARTTLS not supported|plaintext connection`)
+
+	// Pattern to extract email addresses for log redaction
+	emailExtractPattern = regexp.MustCompile(`[^<>\s@]+@[^<>\s@]+`)
 
 	// Pattern to extract domain from log lines: to=<user@domain>
 	domainExtractPattern = regexp.MustCompile(`to=<[^@]+@([^>]+)>`)
@@ -86,57 +93,46 @@ func (m *TLSMonitor) processLogLine(ctx context.Context, line string) {
 
 	// TLS required but not offered (strict mode violation)
 	if tlsRequiredPattern.MatchString(line) {
-		domain := extractDomain(line)
-		event := notify.Event{
-			Type:      "tls_failure",
-			Domain:    domain,
-			Message:   "TLS is required, but remote server did not offer TLS",
-			Timestamp: time.Now(),
-			Details: map[string]string{
-				"log_line": line,
-			},
-		}
-		if err := m.notifier.Send(ctx, event); err != nil {
-			log.Printf("ERROR: Failed to send tls_failure notification: %v", err)
-		}
+		m.sendEvent(ctx, "tls_failure", "TLS is required, but remote server did not offer TLS", line)
 		return
 	}
 
 	// Certificate verification failures
 	if tlsUntrustedPattern.MatchString(line) {
-		domain := extractDomain(line)
-		event := notify.Event{
-			Type:      "tls_warning",
-			Domain:    domain,
-			Message:   "TLS certificate verification failed (untrusted issuer)",
-			Timestamp: time.Now(),
-			Details: map[string]string{
-				"log_line": line,
-			},
-		}
-		if err := m.notifier.Send(ctx, event); err != nil {
-			log.Printf("ERROR: Failed to send tls_warning notification: %v", err)
-		}
+		m.sendEvent(ctx, "tls_warning", "TLS certificate verification failed (untrusted issuer)", line)
 		return
 	}
 
 	// TLS handshake failures
 	if tlsHandshakeFailPattern.MatchString(line) {
-		domain := extractDomain(line)
-		event := notify.Event{
-			Type:      "tls_warning",
-			Domain:    domain,
-			Message:   "TLS handshake failed",
-			Timestamp: time.Now(),
-			Details: map[string]string{
-				"log_line": line,
-			},
-		}
-		if err := m.notifier.Send(ctx, event); err != nil {
-			log.Printf("ERROR: Failed to send tls_warning notification: %v", err)
-		}
+		m.sendEvent(ctx, "tls_warning", "TLS handshake failed", line)
 		return
 	}
+
+	// Opportunistic plaintext fallback or TLS unavailable
+	if tlsPlaintextFallbackPattern.MatchString(line) {
+		m.sendEvent(ctx, "tls_warning", "Opportunistic TLS fallback to plaintext or TLS unavailable", line)
+		return
+	}
+}
+
+func (m *TLSMonitor) sendEvent(ctx context.Context, eventType, message, line string) {
+	event := notify.Event{
+		Type:      eventType,
+		Domain:    extractDomain(line),
+		Message:   message,
+		Timestamp: time.Now(),
+		Details: map[string]string{
+			"log_line": redactLogLine(line),
+		},
+	}
+	if err := m.notifier.Send(ctx, event); err != nil {
+		log.Printf("ERROR: Failed to send %s notification: %v", eventType, err)
+	}
+}
+
+func redactLogLine(line string) string {
+	return emailExtractPattern.ReplaceAllStringFunc(line, logutil.RedactEmail)
 }
 
 // extractDomain attempts to extract the domain from a Postfix log line.

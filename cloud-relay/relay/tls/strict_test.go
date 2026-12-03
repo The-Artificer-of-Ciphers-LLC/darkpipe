@@ -115,3 +115,67 @@ func TestStrictMode_NewStrictMode(t *testing.T) {
 		})
 	}
 }
+
+func TestStrictMode_ApplyToPostfixReloadsOnlyWhenRunning(t *testing.T) {
+	tests := []struct {
+		name           string
+		enabled        bool
+		postfixRunning bool
+		wantReload     bool
+	}{
+		{
+			name:           "strict enabled when postfix not running skips reload",
+			enabled:        true,
+			postfixRunning: false,
+			wantReload:     false,
+		},
+		{
+			name:           "strict enabled when postfix running reloads",
+			enabled:        true,
+			postfixRunning: true,
+			wantReload:     true,
+		},
+		{
+			name:           "strict disabled when postfix not running skips reload",
+			enabled:        false,
+			postfixRunning: false,
+			wantReload:     false,
+		},
+		{
+			name:           "strict disabled when postfix running reloads",
+			enabled:        false,
+			postfixRunning: true,
+			wantReload:     true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var ranCommands []string
+			strict := &StrictMode{
+				Enabled:            tt.enabled,
+				RefuseAllPlaintext: tt.enabled,
+				PolicyMapPath:      "/etc/postfix/tls_policy",
+				isPostfixRunning:   func() bool { return tt.postfixRunning },
+				runCmd: func(name string, args ...string) ([]byte, error) {
+					ranCommands = append(ranCommands, name+" "+strings.Join(args, " "))
+					return nil, nil
+				},
+			}
+
+			if err := strict.ApplyToPostfix(); err != nil {
+				t.Fatalf("ApplyToPostfix() error: %v", err)
+			}
+
+			gotReload := false
+			for _, cmd := range ranCommands {
+				if cmd == "postfix reload" {
+					gotReload = true
+				}
+			}
+			if gotReload != tt.wantReload {
+				t.Errorf("postfix reload called = %v, want %v (commands: %v)", gotReload, tt.wantReload, ranCommands)
+			}
+		})
+	}
+}
