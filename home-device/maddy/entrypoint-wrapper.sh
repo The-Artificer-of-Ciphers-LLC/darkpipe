@@ -44,10 +44,49 @@ if [ -z "$MAIL_DOMAIN" ]; then
 fi
 
 # ============================================================================
+# Runtime Configuration, TLS Certificates, and Aliases
+# ============================================================================
+
+MAIL_HOSTNAME="${MAIL_HOSTNAME:-mail.${MAIL_DOMAIN}}"
+export MAIL_HOSTNAME
+
+# Convert comma-separated MAIL_DOMAIN (if any) to space-separated for Maddy
+LOCAL_DOMAINS=$(printf '%s' "$MAIL_DOMAIN" | tr ',' ' ' | tr -s ' ')
+
+# Generate self-signed TLS certificate if missing
+if [ ! -f /data/tls/cert.pem ] || [ ! -f /data/tls/key.pem ]; then
+  echo "Generating self-signed TLS certificate for ${MAIL_HOSTNAME}..."
+  mkdir -p /data/tls
+  openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+    -keyout /data/tls/key.pem \
+    -out /data/tls/cert.pem \
+    -subj "/C=US/ST=State/L=City/O=DarkPipe/CN=${MAIL_HOSTNAME}" \
+    2>/dev/null
+  chmod 0600 /data/tls/key.pem
+  chmod 0644 /data/tls/cert.pem
+fi
+
+# Ensure aliases and accounts files exist in /data (not shadowed by volume mount)
+if [ ! -f /data/aliases ] && [ -f /etc/maddy-defaults/aliases ]; then
+  cp /etc/maddy-defaults/aliases /data/aliases
+fi
+if [ ! -f /data/accounts ]; then
+  touch /data/accounts
+fi
+
+# Render maddy.conf into writable tmpfs with parameterized local_domains
+RENDERED_CONF="/etc/maddy/maddy.conf"
+if [ ! -d /etc/maddy ]; then
+  mkdir -p /etc/maddy 2>/dev/null || RENDERED_CONF="/tmp/maddy.conf"
+fi
+sed "s|^\$(local_domains) = .*|\$(local_domains) = ${LOCAL_DOMAINS}|" \
+  /etc/maddy-defaults/maddy.conf > "$RENDERED_CONF"
+
+# ============================================================================
 # Start Maddy Mail Server
 # ============================================================================
 
-echo "Starting Maddy for domain: ${MAIL_DOMAIN}"
+echo "Starting Maddy for domain(s): ${LOCAL_DOMAINS} (hostname: ${MAIL_HOSTNAME})"
 
-# Execute the original maddy binary with all arguments
-exec /bin/maddy "$@"
+# Execute the original maddy binary with rendered config
+exec /bin/maddy -config "$RENDERED_CONF" "$@"

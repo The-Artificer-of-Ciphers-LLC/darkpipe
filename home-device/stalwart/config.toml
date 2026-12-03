@@ -157,14 +157,17 @@ add-received-spf = true
 # ============================================================================
 
 [session.connect]
-# Allow connections from WireGuard subnet (10.8.0.0/24)
-# and localhost
-# Reject all others
+# Restrict inbound port 25 (listener "smtp") to WireGuard subnet (10.8.0.0/24)
+# and localhost; allow LAN and remote mail clients on submission (port 587).
 script = '''
-if remote_ip.is_loopback() || remote_ip.matches("10.8.0.0/24") {
-  "allow"
+if listener == "smtp" {
+  if remote_ip.is_loopback() || remote_ip.matches("10.8.0.0/24") {
+    "allow"
+  } else {
+    "reject"
+  }
 } else {
-  "reject"
+  "allow"
 }
 '''
 

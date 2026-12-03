@@ -8,13 +8,15 @@ FROM foxcpp/maddy:0.8.2
 # Declare after FROM for use in LABEL instructions
 ARG VERSION=dev
 
-# Copy custom configuration
-COPY home-device/maddy/maddy.conf /data/maddy.conf
+# Install openssl for self-signed TLS certificate generation on startup
+RUN apk add --no-cache openssl
 
-# Copy alias mapping file
-COPY home-device/maddy/aliases /data/aliases
+# Copy default configuration and aliases outside /data so mail-data volume does not shadow them
+RUN mkdir -p /etc/maddy-defaults
+COPY home-device/maddy/maddy.conf /etc/maddy-defaults/maddy.conf
+COPY home-device/maddy/aliases /etc/maddy-defaults/aliases
 
-# Copy entrypoint wrapper for setup detection and secrets support
+# Copy entrypoint wrapper for setup detection, TLS cert generation, and domain templating
 COPY home-device/maddy/entrypoint-wrapper.sh /entrypoint-wrapper.sh
 RUN chmod +x /entrypoint-wrapper.sh
 
