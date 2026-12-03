@@ -187,7 +187,7 @@ record_check() {
 # --- Check Implementations ---
 
 check_autoconfig() {
-  local url="https://autoconfig.${RELAY_DOMAIN}/.well-known/autoconfig/mail/config-v1.1.xml"
+  local url="https://autoconfig.${RELAY_DOMAIN}/mail/config-v1.1.xml"
   local name="autoconfig"
 
   if [[ "$DRY_RUN" == true ]]; then

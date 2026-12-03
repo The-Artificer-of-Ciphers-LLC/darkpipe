@@ -8,6 +8,47 @@
 # Optional: TRANSPORT_TYPE (default: wireguard)
 set -euo pipefail
 
+# Portable timeout helper (GNU timeout, macOS gtimeout, perl, or background fallback)
+if ! declare -f _run_with_timeout >/dev/null 2>&1; then
+  _run_with_timeout() {
+    local secs="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+      timeout "$secs" "$@"
+    elif command -v gtimeout >/dev/null 2>&1; then
+      gtimeout "$secs" "$@"
+    elif command -v perl >/dev/null 2>&1; then
+      perl -e '
+        my $t = shift;
+        my $pid = fork();
+        die "fork failed: $!" unless defined $pid;
+        if ($pid == 0) { exec @ARGV; exit 127; }
+        local $SIG{ALRM} = sub { kill "TERM", $pid; select(undef, undef, undef, 0.5); kill "KILL", $pid; exit 124; };
+        alarm($t);
+        waitpid($pid, 0);
+        alarm(0);
+        exit($? >> 8);
+      ' "$secs" "$@"
+    else
+      "$@" &
+      local cmd_pid=$!
+      (
+        sleep "$secs"
+        kill -TERM "$cmd_pid" 2>/dev/null || true
+      ) &
+      local watcher_pid=$!
+      local rc=0
+      wait "$cmd_pid" 2>/dev/null || rc=$?
+      kill "$watcher_pid" 2>/dev/null || true
+      wait "$watcher_pid" 2>/dev/null || true
+      if [[ $rc -eq 143 ]]; then
+        return 124
+      fi
+      return "$rc"
+    fi
+  }
+fi
+
 SCRIPT_DIR_STABILITY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT_STABILITY="${SCRIPT_DIR_STABILITY}/../.."
 OUTAGE_SIM_SCRIPT="${PROJECT_ROOT_STABILITY}/deploy/test/outage-sim.sh"
@@ -80,7 +121,7 @@ run_stability_validation() {
   # Check 3: Run outage simulation
   local sim_output=""
   local sim_exit=0
-  sim_output="$(timeout 180 bash "$OUTAGE_SIM_SCRIPT" "$transport" 2>&1)" || sim_exit=$?
+  sim_output="$(_run_with_timeout 180 bash "$OUTAGE_SIM_SCRIPT" "$transport" 2>&1)" || sim_exit=$?
 
   # Parse results
   local pass_count fail_count

@@ -8,6 +8,47 @@
 # Optional: TRANSPORT_TYPE (default: wireguard), HOME_DEVICE_IP
 set -euo pipefail
 
+# Portable timeout helper (GNU timeout, macOS gtimeout, perl, or background fallback)
+if ! declare -f _run_with_timeout >/dev/null 2>&1; then
+  _run_with_timeout() {
+    local secs="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+      timeout "$secs" "$@"
+    elif command -v gtimeout >/dev/null 2>&1; then
+      gtimeout "$secs" "$@"
+    elif command -v perl >/dev/null 2>&1; then
+      perl -e '
+        my $t = shift;
+        my $pid = fork();
+        die "fork failed: $!" unless defined $pid;
+        if ($pid == 0) { exec @ARGV; exit 127; }
+        local $SIG{ALRM} = sub { kill "TERM", $pid; select(undef, undef, undef, 0.5); kill "KILL", $pid; exit 124; };
+        alarm($t);
+        waitpid($pid, 0);
+        alarm(0);
+        exit($? >> 8);
+      ' "$secs" "$@"
+    else
+      "$@" &
+      local cmd_pid=$!
+      (
+        sleep "$secs"
+        kill -TERM "$cmd_pid" 2>/dev/null || true
+      ) &
+      local watcher_pid=$!
+      local rc=0
+      wait "$cmd_pid" 2>/dev/null || rc=$?
+      kill "$watcher_pid" 2>/dev/null || true
+      wait "$watcher_pid" 2>/dev/null || true
+      if [[ $rc -eq 143 ]]; then
+        return 124
+      fi
+      return "$rc"
+    fi
+  }
+fi
+
 SCRIPT_DIR_TUNNEL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT_TUNNEL="${SCRIPT_DIR_TUNNEL}/../.."
 TUNNEL_TEST_SCRIPT="${PROJECT_ROOT_TUNNEL}/deploy/test/tunnel-test.sh"
@@ -68,7 +109,7 @@ run_tunnel_validation() {
   # Allow 30s for fresh tunnels to establish handshake
   local tunnel_output=""
   local tunnel_exit=0
-  tunnel_output="$(timeout 60 bash "$TUNNEL_TEST_SCRIPT" "$transport" 2>&1)" || tunnel_exit=$?
+  tunnel_output="$(_run_with_timeout 60 bash "$TUNNEL_TEST_SCRIPT" "$transport" 2>&1)" || tunnel_exit=$?
 
   # Parse [PASS] / [FAIL] lines from tunnel-test.sh output
   local pass_count=0 fail_count=0
