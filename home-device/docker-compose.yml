@@ -70,7 +70,9 @@ services:
   # Maddy mail server (profile: maddy)
   # Runs as root: required for privileged port binding (25, 587, 993)
   maddy:
-    image: foxcpp/maddy:0.8.2
+    build:
+      context: ..
+      dockerfile: home-device/maddy/Dockerfile
     profiles: ["maddy"]
     container_name: maddy
     restart: unless-stopped
@@ -84,12 +86,14 @@ services:
     tmpfs:
       - /tmp
       - /run
+      - /etc/maddy
     ports:
       - "25:25"    # SMTP inbound (from cloud relay)
       - "587:587"  # SMTP submission (from mail clients)
       - "993:993"  # IMAPS (from mail clients)
     volumes:
-      - ./maddy/maddy.conf:/data/maddy.conf:ro
+      - ./maddy/maddy.conf:/etc/maddy-defaults/maddy.conf:ro
+      - ./maddy/aliases:/etc/maddy-defaults/aliases:ro
       - ./maddy/setup-users.sh:/data/setup-users.sh:ro
       - mail-data:/data
     environment:
