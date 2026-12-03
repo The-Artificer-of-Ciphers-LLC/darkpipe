@@ -148,9 +148,9 @@ darkpipe/
 
 - **Go 1.26** — relay daemon, dns-setup, darkpipe-setup, profile server, monitoring
 - **Postfix 3.9** (Alpine) — cloud relay MTA
-- **Stalwart 0.15.4** / **Maddy 0.9.8** / **Postfix+Dovecot** — mail server options
-- **SnappyMail 2.38.2** / **Roundcube 1.6.13** — webmail options
-- **Radicale 3.6.0** — CalDAV/CardDAV option
+- **Stalwart** / **Maddy** / **Postfix+Dovecot** — mail server options (validated latest releases tracked in [deploy/upstream-containers.json](../deploy/upstream-containers.json); see [Release Process](release-process.md))
+- **SnappyMail** / **Roundcube** — webmail options (validated latest releases)
+- **Radicale** — CalDAV/CardDAV option (validated latest release)
 - **Rspamd** (+ Redis) — spam filtering and DKIM signing
 - **Caddy 2** — TLS termination on the relay
 - **WireGuard** / **step-ca** — transport options

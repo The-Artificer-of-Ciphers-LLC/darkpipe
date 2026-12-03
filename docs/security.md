@@ -527,7 +527,7 @@ DarkPipe uses many open source dependencies. Security of the overall system depe
 - **Go standard library:** Regular security updates via Go releases
 - **emersion/go-smtp, go-imap, go-msgauth:** Maintained, security-conscious author
 - **Postfix, Dovecot:** Decades of security hardening, active maintenance
-- **Stalwart:** Pre-v1.0 (monitor for security updates, v1.0 expected Q2 2026)
+- **Stalwart:** Current Stalwart 1.x (tracked as a validated latest container; monitored daily for security updates)
 - **Maddy:** Stable, Go-based (memory-safe language)
 - **Rspamd:** Active security maintenance
 - **WireGuard:** Audited, secure-by-design
@@ -546,14 +546,14 @@ DarkPipe uses many open source dependencies. Security of the overall system depe
 - Mitigation: Monitor for updates, plan to update when v2 stable is released
 - Used only in migration tool (not core mail flow)
 
-**Stalwart is pre-v1.0 (0.15.4)**
-- Risk: Pre-v1.0 software may have schema changes or security updates
-- Mitigation: Monitor Stalwart releases, provide update path for users
-- Alternative: Use Postfix+Dovecot for production-critical deployments
+**Stalwart (1.x, validated latest)**
+- Risk: Major upstream releases (such as `0.15` → `1.x`) can introduce configuration or schema changes alongside security fixes
+- Mitigation: `scripts/check-upstream-containers.py` inspects upstream changelogs and surfaces breaking changes before release; daily `.github/workflows/upstream-watch.yml` scans catch new CVEs early
+- Alternative: Use Postfix+Dovecot for traditional, long-lived MTA deployments
 
 ## Security Updates
 
-Security updates are released as patch versions (e.g., v1.0.1, v1.0.2).
+Security updates are released as patch/point versions (e.g., `vX.Y.(Z+1)`), driven by our automated daily Trivy and upstream-watch pipeline. See [Release Process — CVE & Security Point-Release Playbook](release-process.md#cve--security-point-release-playbook-vxyz1) for how advisories are detected, validated, and shipped.
 
 **Users are strongly encouraged to:**
 - Watch the GitHub repository for security advisories

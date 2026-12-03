@@ -159,7 +159,7 @@ DarkPipe provides two pre-built stack configurations:
 
 | Stack         | Mail Server       | Webmail      | Calendar/Contacts        | Use Case                      |
 |---------------|-------------------|--------------|--------------------------|-------------------------------|
-| **Default**   | Stalwart 0.15.4   | SnappyMail   | Stalwart built-in        | Most users, modern features   |
+| **Default**   | Stalwart (latest) | SnappyMail   | Stalwart built-in        | Most users, modern features   |
 | **Conservative** | Postfix + Dovecot | Roundcube    | Radicale                 | Traditional, battle-tested    |
 
 **Custom builds:** Fork the repository and trigger the "Build Custom Stack" GitHub Actions workflow to select your own component combination.

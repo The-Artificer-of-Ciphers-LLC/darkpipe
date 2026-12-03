@@ -401,6 +401,12 @@ Before submitting PR:
 - [ ] Log redaction audit passes: `bash scripts/verify-log-redaction.sh`
 - [ ] `.env.example` files updated if new env vars added
 
+## Release & Security Updates
+
+DarkPipe follows an immutable 4-checkpoint release pipeline, validates unpinned latest upstream containers before every release, and runs daily Trivy + upstream-watch checks for automated CVE point releases (`vX.Y.(Z+1)`).
+
+See [docs/release-process.md](release-process.md) for the full release checklist, checkpoint details, and security point-release playbook.
+
 ## Code of Conduct
 
 DarkPipe is an inclusive project. We expect all contributors to:
