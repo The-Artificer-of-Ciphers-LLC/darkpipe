@@ -111,8 +111,8 @@ services:
   # Runs as root: required for privileged port binding (25, 587, 993) and mail delivery (chown/setuid/setgid)
   postfix-dovecot:
     build:
-      context: ./postfix-dovecot
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: home-device/postfix-dovecot/Dockerfile
     profiles: ["postfix-dovecot"]
     container_name: postfix-dovecot
     restart: unless-stopped
@@ -133,14 +133,17 @@ services:
       - /run
       - /var/spool/postfix
       - /var/lib/postfix
+      - /etc/postfix
+      - /etc/dovecot
+      - /etc/ssl/mail
     ports:
       - "25:25"    # SMTP inbound (from cloud relay)
       - "587:587"  # SMTP submission (from mail clients)
       - "993:993"  # IMAPS (from mail clients)
     volumes:
-      - ./postfix-dovecot/postfix/vmailbox:/etc/postfix/vmailbox:ro
-      - ./postfix-dovecot/postfix/virtual:/etc/postfix/virtual:ro
-      - ./postfix-dovecot/dovecot/users:/etc/dovecot/users:ro
+      - ./postfix-dovecot/postfix/vmailbox:/etc/darkpipe-config/vmailbox:ro
+      - ./postfix-dovecot/postfix/virtual:/etc/darkpipe-config/virtual:ro
+      - ./postfix-dovecot/dovecot/users:/etc/darkpipe-config/dovecot-users:ro
       - mail-data:/var/mail/vhosts
       - mail-config:/etc/postfix-dovecot
     environment:
@@ -344,8 +347,8 @@ services:
   # Profile server for device onboarding (runs with all mail server configurations)
   profile-server:
     build:
-      context: ./profiles
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: home-device/profiles/Dockerfile
     container_name: profile-server
     restart: unless-stopped
     security_opt:

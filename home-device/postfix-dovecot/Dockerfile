@@ -48,6 +48,11 @@ COPY home-device/postfix-dovecot/postfix/master.cf /etc/postfix/master.cf
 # Copy Dovecot configuration
 COPY home-device/postfix-dovecot/dovecot/dovecot.conf /etc/dovecot/dovecot.conf
 
+# Snapshot default configs so tmpfs-backed /etc/postfix and /etc/dovecot can be
+# populated on read_only: true container startup
+RUN cp -a /etc/postfix /etc/postfix-defaults && \
+    cp -a /etc/dovecot /etc/dovecot-defaults
+
 # Copy entrypoint script
 COPY home-device/postfix-dovecot/entrypoint.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh
