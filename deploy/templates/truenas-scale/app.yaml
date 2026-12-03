@@ -1,6 +1,6 @@
-app_version: "1.1.1"
+app_version: "1.1.2"
 name: "darkpipe"
-version: "1.1.1"
+version: "1.1.2"
 train: "community"
 title: "DarkPipe - Self-Hosted Email"
 description: "Cloud-fronted, personal-device-backed email sovereignty. DarkPipe receives mail via a cloud relay and delivers it to your home device over an encrypted WireGuard tunnel, ensuring your email lives on your hardware while remaining fully functional from the outside."
@@ -95,7 +95,7 @@ services:
 
   # Webmail (optional, controlled by webmail parameter)
   webmail:
-    image: "{{ if eq .Values.webmail \"roundcube\" }}roundcube/roundcubemail:1.6.13{{ else if eq .Values.webmail \"snappymail\" }}djmaze/snappymail:2.38.2{{ else }}busybox{{ end }}"
+    image: "{{ if eq .Values.webmail \"roundcube\" }}roundcube/roundcubemail:latest{{ else if eq .Values.webmail \"snappymail\" }}djmaze/snappymail:latest{{ else }}busybox{{ end }}"
     container_name: darkpipe-webmail
     ports:
       - "{{ if eq .Values.webmail \"snappymail\" }}8080:8888{{ else }}8080:80{{ end }}"
@@ -121,7 +121,7 @@ services:
 
   # CalDAV/CardDAV (Radicale, only when mail_server is not stalwart)
   radicale:
-    image: tomsquest/docker-radicale:3.6.0
+    image: tomsquest/docker-radicale:latest
     container_name: darkpipe-radicale
     ports:
       - "5232:5232"

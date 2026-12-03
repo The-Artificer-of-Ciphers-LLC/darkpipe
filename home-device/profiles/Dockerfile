@@ -3,7 +3,8 @@
 # Build context: repository root (.)
 
 # Stage 1: Builder
-FROM golang:1.26-alpine AS builder
+ARG GO_IMAGE=golang:1.26-alpine
+FROM ${GO_IMAGE} AS builder
 
 WORKDIR /build
 
@@ -27,7 +28,8 @@ RUN cd home-device/profiles && \
     go build -ldflags="-s -w" -o /profile-server ./cmd/profile-server/
 
 # Stage 2: Runtime
-FROM alpine:3.21
+ARG BASE_IMAGE=alpine:latest
+FROM ${BASE_IMAGE}
 
 ARG VERSION=dev
 

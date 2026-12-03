@@ -3,7 +3,8 @@
 # Documentation: https://maddy.email/
 # Note: Maddy is currently beta - use with caution for production
 
-FROM foxcpp/maddy:0.9.8
+ARG MADDY_IMAGE=foxcpp/maddy:latest
+FROM ${MADDY_IMAGE}
 
 # Declare after FROM for use in LABEL instructions
 ARG VERSION=dev

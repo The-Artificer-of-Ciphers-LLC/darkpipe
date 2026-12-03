@@ -27,7 +27,7 @@ services:
   # Stalwart mail server (profile: stalwart)
   # Runs as root: required for privileged port binding (25, 587, 993)
   stalwart:
-    image: stalwartlabs/stalwart:0.15.4
+    image: stalwartlabs/stalwart:latest
     profiles: ["stalwart"]
     container_name: stalwart
     restart: unless-stopped
@@ -172,7 +172,7 @@ services:
 
   # Roundcube webmail (profile: roundcube)
   roundcube:
-    image: roundcube/roundcubemail:1.6.13
+    image: roundcube/roundcubemail:latest
     profiles: ["roundcube"]
     container_name: roundcube
     restart: unless-stopped
@@ -214,7 +214,7 @@ services:
 
   # SnappyMail webmail (profile: snappymail)
   snappymail:
-    image: djmaze/snappymail:2.38.2
+    image: djmaze/snappymail:latest
     profiles: ["snappymail"]
     container_name: snappymail
     restart: unless-stopped
@@ -253,7 +253,7 @@ services:
   # Only used when mail server is Maddy or Postfix+Dovecot
   # (Stalwart has built-in CalDAV/CardDAV)
   radicale:
-    image: tomsquest/docker-radicale:3.6.0
+    image: tomsquest/docker-radicale:latest
     profiles: ["radicale"]
     container_name: radicale
     restart: unless-stopped
