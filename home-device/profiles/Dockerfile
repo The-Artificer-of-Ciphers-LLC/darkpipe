@@ -4,6 +4,7 @@
 
 # Stage 1: Builder
 ARG GO_IMAGE=golang:1.26-alpine
+ARG BASE_IMAGE=alpine:latest
 FROM ${GO_IMAGE} AS builder
 
 WORKDIR /build
@@ -28,7 +29,6 @@ RUN cd home-device/profiles && \
     go build -ldflags="-s -w" -o /profile-server ./cmd/profile-server/
 
 # Stage 2: Runtime
-ARG BASE_IMAGE=alpine:latest
 FROM ${BASE_IMAGE}
 
 ARG VERSION=dev
