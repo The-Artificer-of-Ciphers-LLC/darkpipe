@@ -63,7 +63,7 @@ jobs:
           echo "repo_lower=${REPO_LOWER}" >> "$GITHUB_OUTPUT"
 
       - name: Scan published GHCR image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ghcr.io/${{ steps.repo.outputs.repo_lower }}/${{ matrix.image }}:latest
           format: 'table'
