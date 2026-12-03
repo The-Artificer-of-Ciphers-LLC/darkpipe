@@ -4,7 +4,10 @@
 package cert
 
 import (
+	"context"
 	"fmt"
+	"log"
+	"time"
 )
 
 // CertInspector is seam for certificate state inspection.
@@ -63,4 +66,68 @@ func (m *LifecycleManager) Run(certPath string, cfg RotatorConfig) (*LifecycleRe
 	}
 	res.Reloaded = true
 	return res, nil
+}
+
+// RunAll executes LifecycleManager.Run across all provided certPaths,
+// returning results and the first error encountered (if any).
+func (m *LifecycleManager) RunAll(certPaths []string, cfgBuilder func(certPath string) RotatorConfig) ([]*LifecycleResult, error) {
+	var firstErr error
+	results := make([]*LifecycleResult, 0, len(certPaths))
+	for _, path := range certPaths {
+		var cfg RotatorConfig
+		if cfgBuilder != nil {
+			cfg = cfgBuilder(path)
+		} else {
+			cfg = RotatorConfig{CertPath: path}
+		}
+		res, err := m.Run(path, cfg)
+		if res != nil {
+			results = append(results, res)
+		}
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return results, firstErr
+}
+
+// StartLifecycleLoop periodically runs LifecycleManager for each certPath until ctx is cancelled.
+func StartLifecycleLoop(ctx context.Context, mgr *LifecycleManager, certPaths []string, cfgBuilder func(certPath string) RotatorConfig, interval time.Duration) {
+	if mgr == nil || len(certPaths) == 0 {
+		return
+	}
+	if interval <= 0 {
+		interval = 12 * time.Hour
+	}
+
+	runCycle := func() {
+		for _, path := range certPaths {
+			if ctx.Err() != nil {
+				return
+			}
+			var cfg RotatorConfig
+			if cfgBuilder != nil {
+				cfg = cfgBuilder(path)
+			} else {
+				cfg = RotatorConfig{CertPath: path}
+			}
+			if _, err := mgr.Run(path, cfg); err != nil {
+				log.Printf("cert lifecycle check failed for %s: %v", path, err)
+			}
+		}
+	}
+
+	runCycle()
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runCycle()
+		}
+	}
 }

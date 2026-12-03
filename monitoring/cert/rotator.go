@@ -7,11 +7,29 @@ package cert
 import (
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
 )
+
+// DefaultRotationDays is the default certificate rotation period when unset.
+const DefaultRotationDays = 60
+
+// ValidateRotationDays validates and normalizes a rotation period in days.
+// Allowed values are 30, 60, and 90; 0 defaults to DefaultRotationDays (60).
+func ValidateRotationDays(days int) (int, error) {
+	if days == 0 {
+		return DefaultRotationDays, nil
+	}
+	switch days {
+	case 30, 60, 90:
+		return days, nil
+	default:
+		return 0, fmt.Errorf("invalid rotation days %d: must be 30, 60, or 90", days)
+	}
+}
 
 // RenewalType identifies the certificate authority type.
 type RenewalType string
@@ -24,12 +42,13 @@ const (
 
 // RotatorConfig configures certificate renewal behavior.
 type RotatorConfig struct {
-	CertName    string      // Certificate name (for Let's Encrypt)
-	RenewalType RenewalType // Type of renewal to perform
-	DryRun      bool        // Dry-run mode (no actual changes)
-	StagingMode bool        // Use Let's Encrypt staging server (for testing)
-	CertPath    string      // Path to certificate file (for step-ca)
-	KeyPath     string      // Path to key file (for step-ca)
+	CertName     string      // Certificate name (for Let's Encrypt)
+	RenewalType  RenewalType // Type of renewal to perform
+	DryRun       bool        // Dry-run mode (no actual changes)
+	StagingMode  bool        // Use Let's Encrypt staging server (for testing)
+	CertPath     string      // Path to certificate file (for step-ca)
+	KeyPath      string      // Path to key file (for step-ca)
+	RotationDays int         // Rotation/validity period in days (30, 60, or 90; 0 defaults to 60)
 }
 
 // RenewWithRetry attempts to renew a certificate with exponential backoff retry.
@@ -60,8 +79,25 @@ func RenewWithRetry(config RotatorConfig) error {
 	return err
 }
 
+// selfSignedArgs builds the openssl command arguments for self-signed certificate renewal.
+func selfSignedArgs(config RotatorConfig, rotationDays int) []string {
+	return []string{
+		"req", "-x509", "-newkey", "rsa:2048",
+		"-keyout", config.KeyPath,
+		"-out", config.CertPath,
+		"-days", strconv.Itoa(rotationDays),
+		"-nodes",
+		"-subj", fmt.Sprintf("/CN=%s", config.CertName),
+	}
+}
+
 // renew performs the actual certificate renewal.
 func renew(config RotatorConfig) error {
+	rotationDays, err := ValidateRotationDays(config.RotationDays)
+	if err != nil {
+		return backoff.Permanent(err)
+	}
+
 	var cmd *exec.Cmd
 
 	switch config.RenewalType {
@@ -87,17 +123,7 @@ func renew(config RotatorConfig) error {
 		if config.DryRun {
 			return nil
 		}
-		// Generate new self-signed certificate
-		// This is a simplified example - production would need proper parameters
-		args := []string{
-			"req", "-x509", "-newkey", "rsa:2048",
-			"-keyout", config.KeyPath,
-			"-out", config.CertPath,
-			"-days", "365",
-			"-nodes",
-			"-subj", fmt.Sprintf("/CN=%s", config.CertName),
-		}
-		cmd = exec.Command("openssl", args...)
+		cmd = exec.Command("openssl", selfSignedArgs(config, rotationDays)...)
 
 	default:
 		return fmt.Errorf("unsupported renewal type: %s", config.RenewalType)

@@ -364,3 +364,43 @@ func TestGetStatusMultipleCerts(t *testing.T) {
 		t.Errorf("Expected ~30 days until expiry (soonest cert), got %d", status.Certificates.DaysUntilExpiry)
 	}
 }
+
+func TestGetStatusExpiredCert(t *testing.T) {
+	healthChecker := &mockHealthChecker{
+		status: &health.HealthStatus{Status: "up"},
+	}
+	queueFunc := func() (*queue.QueueStats, error) {
+		return &queue.QueueStats{Depth: 0}, nil
+	}
+	deliveryTracker := delivery.NewDeliveryTracker(100)
+	certWatcher := &mockCertWatcher{
+		certs: []cert.CertInfo{
+			{
+				Subject:  "expired.example.com",
+				NotAfter: time.Now().Add(-24 * time.Hour),
+				DaysLeft: -1,
+			},
+		},
+	}
+
+	aggregator := NewStatusAggregator(healthChecker, queueFunc, deliveryTracker, certWatcher)
+	status, err := aggregator.GetStatus(context.Background())
+	if err != nil {
+		t.Fatalf("GetStatus failed: %v", err)
+	}
+
+	if status.OverallStatus != "unhealthy" {
+		t.Errorf("Expected overall status 'unhealthy' for expired cert, got %q", status.OverallStatus)
+	}
+
+	found := false
+	for _, rule := range status.TriggeredRules {
+		if rule.ID == "cert.expiry.critical" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("Expected cert.expiry.critical in TriggeredRules, got %+v", status.TriggeredRules)
+	}
+}

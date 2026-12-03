@@ -169,3 +169,63 @@ func TestRenewWithRetry_Integration(t *testing.T) {
 	// Integration test would go here
 	// This would test actual certbot/step execution
 }
+
+func TestValidateRotationDays(t *testing.T) {
+	cases := []struct {
+		input   int
+		want    int
+		wantErr bool
+	}{
+		{0, DefaultRotationDays, false},
+		{30, 30, false},
+		{60, 60, false},
+		{90, 90, false},
+		{15, 0, true},
+		{45, 0, true},
+		{365, 0, true},
+		{-1, 0, true},
+	}
+
+	for _, tc := range cases {
+		got, err := ValidateRotationDays(tc.input)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("ValidateRotationDays(%d) err = %v, wantErr %v", tc.input, err, tc.wantErr)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ValidateRotationDays(%d) = %d, want %d", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestSelfSignedArgs_RotationDays(t *testing.T) {
+	for _, days := range []int{30, 60, 90} {
+		args := selfSignedArgs(RotatorConfig{
+			CertName:    "mail.example.com",
+			CertPath:    "/tmp/cert.pem",
+			KeyPath:     "/tmp/key.pem",
+			RenewalType: SelfSigned,
+		}, days)
+
+		joined := strings.Join(args, " ")
+		wantFlag := "-days " + string(rune('0'+days/10)) + "0"
+		if !strings.Contains(joined, wantFlag) {
+			t.Errorf("selfSignedArgs(%d) = %q, expected %q", days, joined, wantFlag)
+		}
+	}
+}
+
+func TestRenew_InvalidRotationDays(t *testing.T) {
+	err := renew(RotatorConfig{
+		CertName:     "test.example.com",
+		RenewalType:  SelfSigned,
+		DryRun:       true,
+		RotationDays: 45,
+	})
+	if err == nil {
+		t.Fatal("expected error for invalid RotationDays=45")
+	}
+	if !strings.Contains(err.Error(), "invalid rotation days") {
+		t.Errorf("expected invalid rotation days error, got: %v", err)
+	}
+}

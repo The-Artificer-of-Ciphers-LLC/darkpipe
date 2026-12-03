@@ -28,3 +28,39 @@ func TestEvaluateDegraded(t *testing.T) {
 		t.Fatalf("want degraded, got %s", res.Status)
 	}
 }
+
+func TestEvaluateExpiredCertWithHasCerts(t *testing.T) {
+	m := New(Policy{})
+	for _, days := range []int{0, -1, -30} {
+		res := m.Evaluate(Snapshot{
+			HealthStatus:        "up",
+			HasCerts:            true,
+			DaysUntilCertExpiry: days,
+		})
+		if res.Status != "unhealthy" {
+			t.Fatalf("days=%d: want unhealthy, got %s", days, res.Status)
+		}
+		found := false
+		for _, r := range res.Triggered {
+			if r.ID == "cert.expiry.critical" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("days=%d: expected cert.expiry.critical rule, got %+v", days, res.Triggered)
+		}
+	}
+}
+
+func TestEvaluateNoCertsZeroDays(t *testing.T) {
+	m := New(Policy{})
+	res := m.Evaluate(Snapshot{
+		HealthStatus:        "up",
+		HasCerts:            false,
+		DaysUntilCertExpiry: 0,
+	})
+	if res.Status != "healthy" {
+		t.Fatalf("want healthy when HasCerts=false, got %s", res.Status)
+	}
+}

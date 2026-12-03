@@ -1,8 +1,11 @@
 package cert
 
 import (
+	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type fakeWatcher struct {
@@ -62,4 +65,53 @@ func TestLifecycle_ReloadError(t *testing.T) {
 	res, err := m.Run("/tmp/cert.pem", RotatorConfig{})
 	if err == nil { t.Fatal("expected err") }
 	if !res.Checked || !res.Renewed || res.Reloaded { t.Fatalf("unexpected result: %+v", res) }
+}
+
+type countingInspector struct {
+	calls atomic.Int32
+}
+
+func (c *countingInspector) CheckCert(string) (*CertInfo, error) {
+	c.calls.Add(1)
+	return &CertInfo{ShouldRenew: false}, nil
+}
+
+func TestLifecycle_RunAll(t *testing.T) {
+	ci := &countingInspector{}
+	m := NewLifecycleManager(ci, fakeRenewer{}, fakeReloader{})
+	results, err := m.RunAll([]string{"/tmp/a.pem", "/tmp/b.pem"}, func(p string) RotatorConfig {
+		return RotatorConfig{CertPath: p, RotationDays: 30}
+	})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(results))
+	}
+	if ci.calls.Load() != 2 {
+		t.Fatalf("expected 2 CheckCert calls, got %d", ci.calls.Load())
+	}
+}
+
+func TestStartLifecycleLoop(t *testing.T) {
+	ci := &countingInspector{}
+	m := NewLifecycleManager(ci, fakeRenewer{}, fakeReloader{})
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan struct{})
+	go func() {
+		StartLifecycleLoop(ctx, m, []string{"/tmp/a.pem"}, nil, 10*time.Millisecond)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for ci.calls.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	if ci.calls.Load() < 2 {
+		t.Fatalf("expected at least 2 lifecycle runs, got %d", ci.calls.Load())
+	}
 }

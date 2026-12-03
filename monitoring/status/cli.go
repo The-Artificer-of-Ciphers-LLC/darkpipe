@@ -5,15 +5,26 @@
 package status
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/darkpipe/darkpipe/monitoring/cert"
+	"github.com/darkpipe/darkpipe/monitoring/delivery"
+	"github.com/darkpipe/darkpipe/monitoring/health"
+	"github.com/darkpipe/darkpipe/monitoring/queue"
 	"github.com/fatih/color"
 )
+
+// StatusFetcher retrieves the current SystemStatus.
+type StatusFetcher func(ctx context.Context) (*SystemStatus, error)
 
 // RunStatusCommand implements the `darkpipe status` CLI command
 func RunStatusCommand(args []string) {
@@ -21,40 +32,127 @@ func RunStatusCommand(args []string) {
 	jsonOutput := fs.Bool("json", false, "Output JSON for scripting/Home Assistant integration")
 	watch := fs.Bool("watch", false, "Auto-refresh every N seconds")
 	watchInterval := fs.Int("watch-interval", 5, "Refresh interval in seconds (for --watch mode)")
+	statusURL := fs.String("url", os.Getenv("DARKPIPE_STATUS_URL"), "Status API URL (e.g. http://localhost:8090/status/api)")
 
 	fs.Parse(args)
 
-	// TODO: Initialize aggregator with real dependencies
-	// For now, this is a skeleton that will be wired up in main.go
-	// aggregator := initializeAggregator()
+	fetcher := newStatusFetcher(*statusURL)
 
 	if *watch {
-		runWatchMode(*watchInterval, *jsonOutput)
+		runWatchMode(fetcher, *watchInterval, *jsonOutput)
 	} else {
-		runOnce(*jsonOutput)
+		os.Exit(runOnce(fetcher, *jsonOutput))
 	}
 }
 
-func runOnce(jsonOutput bool) {
-	// TODO: Replace with actual aggregator call
-	// status, err := aggregator.GetStatus(context.Background())
-	// if err != nil {
-	//     fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-	//     os.Exit(1)
-	// }
-
-	// Placeholder implementation
-	fmt.Fprintln(os.Stderr, "Status command not yet wired to aggregator")
-	os.Exit(1)
+func newStatusFetcher(rawURL string) StatusFetcher {
+	if strings.TrimSpace(rawURL) != "" {
+		client := &http.Client{Timeout: 10 * time.Second}
+		return func(ctx context.Context) (*SystemStatus, error) {
+			return fetchStatusFromURL(ctx, client, rawURL)
+		}
+	}
+	aggregator := initializeAggregator()
+	return aggregator.GetStatus
 }
 
-func runWatchMode(interval int, jsonOutput bool) {
+func initializeAggregator() *StatusAggregator {
+	healthChecker := health.NewChecker()
+	healthChecker.RegisterCheck("postfix", health.CheckPostfix)
+	healthChecker.RegisterCheck("imap", health.CheckIMAP)
+
+	deliveryTracker := delivery.NewDeliveryTracker(0)
+	certPaths := splitEnvPaths(os.Getenv("MONITOR_CERT_PATHS"))
+	certWatcher := cert.NewCertWatcher(certPaths)
+
+	return NewStatusAggregator(healthChecker, queue.GetQueueStats, deliveryTracker, certWatcher)
+}
+
+func splitEnvPaths(val string) []string {
+	if strings.TrimSpace(val) == "" {
+		return nil
+	}
+	parts := strings.Split(val, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func fetchStatusFromURL(ctx context.Context, client *http.Client, rawURL string) (*SystemStatus, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, fmt.Errorf("invalid status URL: %w", err)
+	}
+	if parsed.Path == "" || parsed.Path == "/" {
+		parsed.Path = "/status/api"
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("create status request: %w", err)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch status: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status API returned HTTP %d", resp.StatusCode)
+	}
+
+	var status SystemStatus
+	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
+		return nil, fmt.Errorf("decode status response: %w", err)
+	}
+	return &status, nil
+}
+
+func runOnce(fetcher StatusFetcher, jsonOutput bool) int {
+	return runStatusOnce(context.Background(), fetcher, jsonOutput, os.Stderr)
+}
+
+func runStatusOnce(ctx context.Context, fetcher StatusFetcher, jsonOutput bool, errOut io.Writer) int {
+	status, err := fetcher(ctx)
+	if err != nil {
+		fmt.Fprintf(errOut, "Error: %v\n", err)
+		return 1
+	}
+
+	if jsonOutput {
+		if err := DisplayStatusJSON(status); err != nil {
+			fmt.Fprintf(errOut, "Error: %v\n", err)
+			return 1
+		}
+	} else {
+		DisplayStatus(status)
+	}
+
+	return exitCodeForStatus(status)
+}
+
+func exitCodeForStatus(status *SystemStatus) int {
+	if status == nil || status.OverallStatus == "unhealthy" {
+		return 1
+	}
+	return 0
+}
+
+func runWatchMode(fetcher StatusFetcher, interval int, jsonOutput bool) {
+	if interval <= 0 {
+		interval = 5
+	}
 	ticker := time.NewTicker(time.Duration(interval) * time.Second)
 	defer ticker.Stop()
 
 	for {
 		clearTerminal()
-		runOnce(jsonOutput)
+		runOnce(fetcher, jsonOutput)
 		<-ticker.C
 	}
 }

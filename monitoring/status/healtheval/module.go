@@ -10,14 +10,15 @@ type Check struct {
 }
 
 type Snapshot struct {
-	HealthStatus       string
-	Checks             []Check
-	QueueDepth         int
-	QueueStuck         int
-	Delivered          int
-	Deferred           int
-	Bounced            int
-	Total              int
+	HealthStatus        string
+	Checks              []Check
+	QueueDepth          int
+	QueueStuck          int
+	Delivered           int
+	Deferred            int
+	Bounced             int
+	Total               int
+	HasCerts            bool
 	DaysUntilCertExpiry int
 }
 
@@ -75,6 +76,8 @@ func (m *DefaultModule) Evaluate(s Snapshot) Evaluation {
 	}
 	if s.DaysUntilCertExpiry > 0 && s.DaysUntilCertExpiry <= m.policy.CertDaysCritical {
 		add("cert.expiry.critical", "unhealthy", "certificate expiry in critical window")
+	} else if s.HasCerts && s.DaysUntilCertExpiry <= 0 {
+		add("cert.expiry.critical", "unhealthy", "certificate expired")
 	}
 
 	if s.QueueDepth > m.policy.QueueDepthWarn { add("queue.depth.warn", "degraded", "queue depth above warning threshold") }
