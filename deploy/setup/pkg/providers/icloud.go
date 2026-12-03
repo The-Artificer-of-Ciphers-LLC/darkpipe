@@ -15,6 +15,9 @@ import (
 	"github.com/emersion/go-webdav/carddav"
 )
 
+// ICloudProvider exports iCloudProvider for cross-package type assertions.
+type ICloudProvider = iCloudProvider
+
 // iCloudProvider implements Provider for iCloud with app-specific passwords
 type iCloudProvider struct {
 	Email       string
