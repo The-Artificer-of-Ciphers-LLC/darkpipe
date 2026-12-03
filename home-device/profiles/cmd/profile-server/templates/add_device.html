@@ -28,6 +28,7 @@
             <p class="info">Configure email on a new device. Choose your platform for optimized setup instructions.</p>
 
             <form method="POST" action="/devices/add">
+                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                 <div class="form-group">
                     <label for="device_name">Device Name</label>
                     <input type="text" id="device_name" name="device_name" required

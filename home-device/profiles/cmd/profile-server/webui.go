@@ -4,6 +4,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"embed"
 	"html/template"
 	"log"
@@ -60,9 +61,10 @@ type Device struct {
 
 // AddDeviceData holds data for the add device page
 type AddDeviceData struct {
-	Email   string
-	Error   string
-	Success bool
+	Email     string
+	Error     string
+	Success   bool
+	CSRFToken string
 }
 
 // AddDeviceResultData holds data for the add device result page
@@ -84,10 +86,11 @@ type AddDeviceResultData struct {
 
 // DeviceListData holds data for the device list page
 type DeviceListData struct {
-	Email   string
-	Devices []Device
-	Error   string
-	Success string
+	Email     string
+	Devices   []Device
+	Error     string
+	Success   string
+	CSRFToken string
 }
 
 // HandleDeviceList displays all devices for the authenticated user
@@ -102,11 +105,13 @@ func (h *WebUIHandler) HandleDeviceList(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	csrfToken := h.ensureCSRFCookie(w, r)
+
 	// List app passwords for this user
 	appPasswords, err := h.AppPassStore.List(email)
 	if err != nil {
 		log.Printf("Failed to list app passwords for %s: %v", logEmail(email), err)
-		h.renderDeviceList(w, email, nil, "Failed to load devices", "")
+		h.renderDeviceList(w, email, nil, "Failed to load devices", "", csrfToken)
 		return
 	}
 
@@ -123,7 +128,7 @@ func (h *WebUIHandler) HandleDeviceList(w http.ResponseWriter, r *http.Request) 
 	}
 
 	success := r.URL.Query().Get("success")
-	h.renderDeviceList(w, email, devices, "", success)
+	h.renderDeviceList(w, email, devices, "", success, csrfToken)
 }
 
 // HandleAddDevice displays the add device form
@@ -134,7 +139,8 @@ func (h *WebUIHandler) HandleAddDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodGet {
-		h.renderAddDevice(w, email, "", false)
+		csrfToken := h.ensureCSRFCookie(w, r)
+		h.renderAddDevice(w, email, "", false, csrfToken)
 		return
 	}
 
@@ -148,8 +154,13 @@ func (h *WebUIHandler) HandleAddDevice(w http.ResponseWriter, r *http.Request) {
 
 // processAddDevice handles the form submission
 func (h *WebUIHandler) processAddDevice(w http.ResponseWriter, r *http.Request, email string) {
+	csrfToken := h.ensureCSRFCookie(w, r)
 	if err := r.ParseForm(); err != nil {
-		h.renderAddDevice(w, email, "Invalid form data", false)
+		h.renderAddDevice(w, email, "Invalid form data", false, csrfToken)
+		return
+	}
+	if !h.verifyCSRF(r) {
+		http.Error(w, "Invalid CSRF token", http.StatusForbidden)
 		return
 	}
 
@@ -158,12 +169,12 @@ func (h *WebUIHandler) processAddDevice(w http.ResponseWriter, r *http.Request, 
 	suppliedPassword := r.FormValue("app_password")
 
 	if deviceName == "" {
-		h.renderAddDevice(w, email, "Device name is required", false)
+		h.renderAddDevice(w, email, "Device name is required", false, csrfToken)
 		return
 	}
 
 	if platform == "" {
-		h.renderAddDevice(w, email, "Platform is required", false)
+		h.renderAddDevice(w, email, "Platform is required", false, csrfToken)
 		return
 	}
 
@@ -175,11 +186,11 @@ func (h *WebUIHandler) processAddDevice(w http.ResponseWriter, r *http.Request, 
 	})
 	if err != nil {
 		if _, ok := err.(onboarding.ErrSuppliedAppPasswordUnsupported); ok {
-			h.renderAddDevice(w, email, "Supplied app passwords are not supported for profile downloads", false)
+			h.renderAddDevice(w, email, "Supplied app passwords are not supported for profile downloads", false, csrfToken)
 			return
 		}
 		log.Printf("Failed to issue setup intent: %v", err)
-		h.renderAddDevice(w, email, "Failed to create setup token", false)
+		h.renderAddDevice(w, email, "Failed to create setup token", false, csrfToken)
 		return
 	}
 	if issued.Deferred {
@@ -243,6 +254,10 @@ func (h *WebUIHandler) HandleRevokeDevice(w http.ResponseWriter, r *http.Request
 		http.Redirect(w, r, "/devices?error=Invalid+form+data", http.StatusSeeOther)
 		return
 	}
+	if !h.verifyCSRF(r) {
+		http.Error(w, "Invalid CSRF token", http.StatusForbidden)
+		return
+	}
 
 	deviceID := r.FormValue("device_id")
 	if deviceID == "" {
@@ -266,12 +281,13 @@ func (h *WebUIHandler) authPolicyModule() authpolicy.Module {
 
 func (h *WebUIHandler) onboardingModule() onboarding.Module {
 	return onboarding.New(&mobileconfig.ProfileGenerator{}, h.TokenStore, h.AppPassStore, onboarding.Config{
-		Domain:      h.Config.Domain,
-		Hostname:    h.Config.Hostname,
-		CalDAVURL:   h.Config.CalDAVURL,
-		CardDAVURL:  h.Config.CardDAVURL,
-		CalDAVPort:  h.Config.CalDAVPort,
-		CardDAVPort: h.Config.CardDAVPort,
+		Domain:        h.Config.Domain,
+		Hostname:      h.Config.Hostname,
+		PublicBaseURL: h.Config.PublicBaseURL,
+		CalDAVURL:     h.Config.CalDAVURL,
+		CardDAVURL:    h.Config.CardDAVURL,
+		CalDAVPort:    h.Config.CalDAVPort,
+		CardDAVPort:   h.Config.CardDAVPort,
 	})
 }
 
@@ -295,12 +311,13 @@ func (h *WebUIHandler) authenticate(w http.ResponseWriter, r *http.Request) (str
 }
 
 // renderDeviceList renders the device list template
-func (h *WebUIHandler) renderDeviceList(w http.ResponseWriter, email string, devices []Device, errorMsg, successMsg string) {
+func (h *WebUIHandler) renderDeviceList(w http.ResponseWriter, email string, devices []Device, errorMsg, successMsg, csrfToken string) {
 	data := DeviceListData{
-		Email:   email,
-		Devices: devices,
-		Error:   errorMsg,
-		Success: successMsg,
+		Email:     email,
+		Devices:   devices,
+		Error:     errorMsg,
+		Success:   successMsg,
+		CSRFToken: csrfToken,
 	}
 
 	if err := h.templates.ExecuteTemplate(w, "device_list.html", data); err != nil {
@@ -310,17 +327,52 @@ func (h *WebUIHandler) renderDeviceList(w http.ResponseWriter, email string, dev
 }
 
 // renderAddDevice renders the add device template
-func (h *WebUIHandler) renderAddDevice(w http.ResponseWriter, email string, errorMsg string, success bool) {
+func (h *WebUIHandler) renderAddDevice(w http.ResponseWriter, email string, errorMsg string, success bool, csrfToken string) {
 	data := AddDeviceData{
-		Email:   email,
-		Error:   errorMsg,
-		Success: success,
+		Email:     email,
+		Error:     errorMsg,
+		Success:   success,
+		CSRFToken: csrfToken,
 	}
 
 	if err := h.templates.ExecuteTemplate(w, "add_device.html", data); err != nil {
 		log.Printf("Template execution error: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
+}
+
+const csrfCookieName = "csrf_token"
+
+func (h *WebUIHandler) ensureCSRFCookie(w http.ResponseWriter, r *http.Request) string {
+	if c, err := r.Cookie(csrfCookieName); err == nil && c.Value != "" {
+		return c.Value
+	}
+	token, err := qrcode.GenerateSecureToken()
+	if err != nil {
+		log.Printf("Failed to generate CSRF token: %v", err)
+		return ""
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     csrfCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+	})
+	return token
+}
+
+func (h *WebUIHandler) verifyCSRF(r *http.Request) bool {
+	c, err := r.Cookie(csrfCookieName)
+	if err != nil || c.Value == "" {
+		return false
+	}
+	formToken := r.FormValue("csrf_token")
+	if formToken == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(formToken)) == 1
 }
 
 // ServeStatic serves static assets

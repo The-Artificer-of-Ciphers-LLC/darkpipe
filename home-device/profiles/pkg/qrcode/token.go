@@ -137,25 +137,34 @@ func (s *MemoryTokenStore) Validate(token string) (string, ValidationState, erro
 // Consume runs fn for a valid token and marks it used only when fn succeeds.
 func (s *MemoryTokenStore) Consume(token string, fn func(Token) error) (Token, ValidationState, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	t, exists := s.tokens[token]
 	if !exists {
+		s.mu.Unlock()
 		return Token{}, ValidationStateInvalid, nil
 	}
 	if t.Used {
+		s.mu.Unlock()
 		return Token{}, ValidationStateUsed, nil
 	}
 	if time.Now().After(t.ExpiresAt) {
+		s.mu.Unlock()
 		return Token{}, ValidationStateExpired, nil
 	}
 
+	// Mark as used before releasing the lock so concurrent callers cannot double-consume.
+	t.Used = true
 	intent := *t
+	s.mu.Unlock()
+
 	if err := fn(intent); err != nil {
+		s.mu.Lock()
+		if cur, ok := s.tokens[token]; ok && cur == t {
+			cur.Used = false
+		}
+		s.mu.Unlock()
 		return intent, ValidationStateValid, err
 	}
 
-	t.Used = true
 	return intent, ValidationStateValid, nil
 }
 

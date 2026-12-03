@@ -4,6 +4,7 @@
 package authpolicy
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"strings"
 )
@@ -45,7 +46,9 @@ func (m *DefaultModule) Verify(username, password string, requireEmailUsername b
 	if requireEmailUsername && !strings.Contains(username, "@") {
 		return "", ErrPolicyViolation{Reason: "username must be an email address"}
 	}
-	if username != m.cfg.AdminUser || password != m.cfg.AdminPass {
+	userMatch := subtle.ConstantTimeCompare([]byte(username), []byte(m.cfg.AdminUser)) == 1
+	passMatch := subtle.ConstantTimeCompare([]byte(password), []byte(m.cfg.AdminPass)) == 1
+	if !userMatch || !passMatch {
 		return "", ErrUnauthorized{}
 	}
 	return username, nil

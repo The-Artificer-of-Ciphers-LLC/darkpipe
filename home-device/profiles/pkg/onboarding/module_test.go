@@ -6,6 +6,7 @@ package onboarding
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -350,5 +351,30 @@ func TestIssueOnboardingRejectsInvalidSuppliedPasswordBeforeProvisioning(t *test
 	}
 	if len(store.created) != 0 {
 		t.Fatalf("created passwords = %d, want 0", len(store.created))
+	}
+}
+
+func TestPublicBaseURLOverridesHostnameForQRAndAutoconfigURLs(t *testing.T) {
+	tokens := qrcode.NewMemoryTokenStore()
+	module := New(&mobileconfig.ProfileGenerator{}, tokens, &testAppPasswordStore{}, Config{
+		Domain:        "example.com",
+		Hostname:      "mail.local",
+		PublicBaseURL: "https://webmail.example.com/",
+	})
+
+	qrURL, _, err := module.GenerateQRURL("test@example.com")
+	if err != nil {
+		t.Fatalf("GenerateQRURL failed: %v", err)
+	}
+	if !strings.HasPrefix(qrURL, "https://webmail.example.com/profile/download?token=") {
+		t.Fatalf("qrURL = %q, want prefix https://webmail.example.com/profile/download?token=", qrURL)
+	}
+
+	androidSetup, err := module.GeneratePlatformSetup(PlatformAndroid, "test@example.com", "ABCD-EFGH-JKLM-NPQR")
+	if err != nil {
+		t.Fatalf("GeneratePlatformSetup failed: %v", err)
+	}
+	if !strings.HasPrefix(androidSetup.ProfileURL, "https://webmail.example.com/.well-known/autoconfig/mail/config-v1.1.xml") {
+		t.Fatalf("android ProfileURL = %q, want public base URL", androidSetup.ProfileURL)
 	}
 }

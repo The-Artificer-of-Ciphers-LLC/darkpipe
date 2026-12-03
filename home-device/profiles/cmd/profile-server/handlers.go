@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -37,14 +38,15 @@ func logEmail(email string) string {
 
 // ServerConfig holds the configuration for the profile server.
 type ServerConfig struct {
-	Domain      string
-	Hostname    string
-	CalDAVURL   string
-	CardDAVURL  string
-	CalDAVPort  int
-	CardDAVPort int
-	AdminUser   string
-	AdminPass   string
+	Domain        string
+	Hostname      string
+	PublicBaseURL string
+	CalDAVURL     string
+	CardDAVURL    string
+	CalDAVPort    int
+	CardDAVPort   int
+	AdminUser     string
+	AdminPass     string
 }
 
 // ProfileHandler handles all profile-related HTTP requests.
@@ -57,12 +59,13 @@ type ProfileHandler struct {
 
 func (h *ProfileHandler) onboardingModule() onboarding.Module {
 	return onboarding.New(h.ProfileGen, h.TokenStore, h.AppPassStore, onboarding.Config{
-		Domain:      h.Config.Domain,
-		Hostname:    h.Config.Hostname,
-		CalDAVURL:   h.Config.CalDAVURL,
-		CardDAVURL:  h.Config.CardDAVURL,
-		CalDAVPort:  h.Config.CalDAVPort,
-		CardDAVPort: h.Config.CardDAVPort,
+		Domain:        h.Config.Domain,
+		Hostname:      h.Config.Hostname,
+		PublicBaseURL: h.Config.PublicBaseURL,
+		CalDAVURL:     h.Config.CalDAVURL,
+		CardDAVURL:    h.Config.CardDAVURL,
+		CalDAVPort:    h.Config.CalDAVPort,
+		CardDAVPort:   h.Config.CardDAVPort,
 	})
 }
 
@@ -83,6 +86,15 @@ func (h *ProfileHandler) verifyAdminBasicAuth(w http.ResponseWriter, r *http.Req
 		return false
 	}
 	return true
+}
+
+func (h *ProfileHandler) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !h.verifyAdminBasicAuth(w, r) {
+			return
+		}
+		next(w, r)
+	}
 }
 
 // HandleProfileDownload handles GET /profile/download?token=<token>
@@ -147,18 +159,26 @@ func (h *ProfileHandler) HandleAutodiscover(w http.ResponseWriter, r *http.Reque
 	var email string
 
 	if r.Method == http.MethodPost {
-		// Outlook sends POST with XML body containing email
+		// Outlook sends POST with XML body containing email (limit to 1 MiB)
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		defer r.Body.Close()
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, "Bad request", http.StatusBadRequest)
 			return
 		}
-		defer r.Body.Close()
 
-		// Simple extraction of email from XML (basic approach)
-		// Full XML parsing would be more robust, but this is sufficient
-		bodyStr := string(body)
-		email = extractEmailFromAutodiscoverXML(bodyStr)
+		parsedEmail, err := autodiscover.ExtractEmailFromRequest(body)
+		if err != nil {
+			http.Error(w, "Invalid autodiscover request", http.StatusBadRequest)
+			return
+		}
+		email = parsedEmail
 	}
 
 	// Generate autodiscover XML
@@ -235,39 +255,13 @@ func (h *ProfileHandler) HandleQRImage(w http.ResponseWriter, r *http.Request) {
 	w.Write(png)
 }
 
-// extractEmailFromAutodiscoverXML extracts email from Outlook autodiscover request XML.
-// This is a simple string search approach; full XML parsing would be more robust.
-func extractEmailFromAutodiscoverXML(xml string) string {
-	// Look for <EMailAddress>user@example.com</EMailAddress>
-	start := "<EMailAddress>"
-	end := "</EMailAddress>"
-
-	startIdx := len(start)
-	endIdx := len(xml)
-
-	if idx := findString(xml, start); idx >= 0 {
-		startIdx = idx + len(start)
-	} else {
+// extractEmailFromAutodiscoverXML extracts and validates email from Outlook autodiscover request XML.
+func extractEmailFromAutodiscoverXML(rawXML string) string {
+	email, err := autodiscover.ExtractEmailFromRequest([]byte(rawXML))
+	if err != nil {
 		return ""
 	}
-
-	if idx := findString(xml[startIdx:], end); idx >= 0 {
-		endIdx = startIdx + idx
-	} else {
-		return ""
-	}
-
-	return xml[startIdx:endIdx]
-}
-
-// findString is a helper to find substring index.
-func findString(s, substr string) int {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return i
-		}
-	}
-	return -1
+	return email
 }
 
 // LogRequest is middleware for request logging in JSON format.

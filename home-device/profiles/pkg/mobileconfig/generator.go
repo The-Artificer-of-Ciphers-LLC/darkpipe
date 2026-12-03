@@ -6,6 +6,8 @@ package mobileconfig
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/micromdm/plist"
@@ -66,12 +68,13 @@ func (g *ProfileGenerator) GenerateProfile(cfg ProfileConfig) ([]byte, error) {
 
 	// CalDAV payload (optional)
 	if cfg.CalDAVURL != "" {
+		calDAVHost, calDAVUseSSL := resolveDAVTarget(cfg.CalDAVURL, cfg.MailHostname, cfg.CalDAVPort)
 		calDAVPayload := CalDAVPayload{
 			CalDAVAccountDescription: fmt.Sprintf("%s Calendar", cfg.Domain),
-			CalDAVHostName:           cfg.MailHostname,
+			CalDAVHostName:           calDAVHost,
 			CalDAVPort:               cfg.CalDAVPort,
 			CalDAVPrincipalURL:       cfg.CalDAVURL,
-			CalDAVUseSSL:             cfg.CalDAVPort == 443,
+			CalDAVUseSSL:             calDAVUseSSL,
 			CalDAVUsername:           cfg.Email,
 			CalDAVPassword:           cfg.AppPassword,
 			PayloadDescription:       "CalDAV configuration",
@@ -87,12 +90,13 @@ func (g *ProfileGenerator) GenerateProfile(cfg ProfileConfig) ([]byte, error) {
 
 	// CardDAV payload (optional)
 	if cfg.CardDAVURL != "" {
+		cardDAVHost, cardDAVUseSSL := resolveDAVTarget(cfg.CardDAVURL, cfg.MailHostname, cfg.CardDAVPort)
 		cardDAVPayload := CardDAVPayload{
 			CardDAVAccountDescription: fmt.Sprintf("%s Contacts", cfg.Domain),
-			CardDAVHostName:           cfg.MailHostname,
+			CardDAVHostName:           cardDAVHost,
 			CardDAVPort:               cfg.CardDAVPort,
 			CardDAVPrincipalURL:       cfg.CardDAVURL,
-			CardDAVUseSSL:             cfg.CardDAVPort == 443,
+			CardDAVUseSSL:             cardDAVUseSSL,
 			CardDAVUsername:           cfg.Email,
 			CardDAVPassword:           cfg.AppPassword,
 			PayloadDescription:        "CardDAV configuration",
@@ -126,4 +130,12 @@ func (g *ProfileGenerator) GenerateProfile(cfg ProfileConfig) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+func resolveDAVTarget(rawURL, fallbackHost string, port int) (string, bool) {
+	if u, err := url.Parse(rawURL); err == nil && u.Hostname() != "" {
+		useSSL := port == 443 || strings.EqualFold(u.Scheme, "https")
+		return u.Hostname(), useSSL
+	}
+	return fallbackHost, port == 443
 }

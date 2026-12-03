@@ -134,9 +134,13 @@ func TestNewProfileRuntimeRegistersRoutes(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "health", method: http.MethodGet, path: "/health", wantStatus: http.StatusOK},
+		{name: "autoconfig", method: http.MethodGet, path: "/mail/config-v1.1.xml", wantStatus: http.StatusOK},
+		{name: "well-known autoconfig", method: http.MethodGet, path: "/.well-known/autoconfig/mail/config-v1.1.xml", wantStatus: http.StatusOK},
 		{name: "profile download", method: http.MethodGet, path: "/profile/download", wantStatus: http.StatusBadRequest},
 		{name: "qr generate auth", method: http.MethodGet, path: "/qr/generate", wantStatus: http.StatusUnauthorized},
 		{name: "device list auth", method: http.MethodGet, path: "/devices", wantStatus: http.StatusUnauthorized},
+		{name: "status auth", method: http.MethodGet, path: "/status", wantStatus: http.StatusUnauthorized},
+		{name: "status api auth", method: http.MethodGet, path: "/status/api", wantStatus: http.StatusUnauthorized},
 		{name: "liveness", method: http.MethodGet, path: "/health/live", wantStatus: http.StatusOK},
 	}
 
@@ -260,5 +264,45 @@ func TestAlertWiringAndTunnelCheck(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "delivery_failure") {
 		t.Fatalf("expected delivery_failure alert in %s, got %q", alertPath, string(data))
+	}
+}
+
+func TestStatusRoutesRequireAuthAndRenderZeroCertNeutralFromEmbedFS(t *testing.T) {
+	runtime, err := newProfileRuntime(testRuntimeConfig(t, "maddy"))
+	if err != nil {
+		t.Fatalf("newProfileRuntime failed: %v", err)
+	}
+
+	for _, path := range []string{"/status", "/status/api"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.SetBasicAuth("admin", "secret")
+		w := httptest.NewRecorder()
+		runtime.server.Handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s with BasicAuth status = %d, want 200", path, w.Code)
+		}
+		if path == "/status" && !strings.Contains(w.Body.String(), "status-dot neutral") {
+			t.Fatalf("GET /status with 0 certs should render status-dot neutral")
+		}
+	}
+}
+
+func TestLoadProfileRuntimeConfig_StalwartDAVAndPublicBaseURL(t *testing.T) {
+	t.Setenv("MAIL_HOSTNAME", "mail.local")
+	t.Setenv("WEBMAIL_DOMAIN", "webmail.example.com")
+	t.Setenv("PUBLIC_BASE_URL", "")
+	t.Setenv("MAIL_SERVER_TYPE", "")
+	t.Setenv("CALDAV_URL", "")
+	t.Setenv("CARDDAV_URL", "")
+
+	cfg := loadProfileRuntimeConfig()
+	if cfg.Server.PublicBaseURL != "https://webmail.example.com" {
+		t.Fatalf("PublicBaseURL = %q, want https://webmail.example.com", cfg.Server.PublicBaseURL)
+	}
+	if cfg.Server.CalDAVURL != "https://webmail.example.com/dav/cal" {
+		t.Fatalf("CalDAVURL = %q, want https://webmail.example.com/dav/cal", cfg.Server.CalDAVURL)
+	}
+	if cfg.Server.CardDAVURL != "https://webmail.example.com/dav/card" {
+		t.Fatalf("CardDAVURL = %q, want https://webmail.example.com/dav/card", cfg.Server.CardDAVURL)
 	}
 }

@@ -385,9 +385,10 @@ func TestInstructionsHTMLEscaping(t *testing.T) {
 		t.Run(platform, func(t *testing.T) {
 			handler := setupTestWebUIHandler()
 
-			form := "device_name=TestDevice&platform=" + platform
+			form := "device_name=TestDevice&platform=" + platform + "&csrf_token=test-csrf"
 			req := httptest.NewRequest(http.MethodPost, "/devices/add", strings.NewReader(form))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "test-csrf"})
 			req.SetBasicAuth("test+<script>alert(1)</script>@example.com", "testpass")
 			w := httptest.NewRecorder()
 
@@ -417,9 +418,10 @@ func TestHandleAddDeviceAndroidUsesSuppliedPasswordAndStoresItImmediately(t *tes
 	handler := setupTestWebUIHandler()
 	store := handler.AppPassStore.(*mockAppPasswordStore)
 
-	form := "device_name=AndroidPhone&platform=android&app_password=ABCD-EFGH-JKLM-NPQR"
+	form := "device_name=AndroidPhone&platform=android&app_password=ABCD-EFGH-JKLM-NPQR&csrf_token=test-csrf"
 	req := httptest.NewRequest(http.MethodPost, "/devices/add", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "test-csrf"})
 	req.SetBasicAuth("test+<script>alert(1)</script>@example.com", "testpass")
 	w := httptest.NewRecorder()
 
@@ -440,9 +442,10 @@ func TestHandleAddDeviceIOSDefersPasswordCreationUntilProfileDownload(t *testing
 	webUI := setupTestWebUIHandler()
 	store := webUI.AppPassStore.(*mockAppPasswordStore)
 
-	form := "device_name=iPhone&platform=ios"
+	form := "device_name=iPhone&platform=ios&csrf_token=test-csrf"
 	req := httptest.NewRequest(http.MethodPost, "/devices/add", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "test-csrf"})
 	req.SetBasicAuth("test+<script>alert(1)</script>@example.com", "testpass")
 	w := httptest.NewRecorder()
 
@@ -491,9 +494,10 @@ func TestHandleAddDeviceIOSRejectsSuppliedPasswordWithoutCreatingCredential(t *t
 	handler := setupTestWebUIHandler()
 	store := handler.AppPassStore.(*mockAppPasswordStore)
 
-	form := "device_name=iPhone&platform=ios&app_password=ABCD-EFGH-JKLM-NPQR"
+	form := "device_name=iPhone&platform=ios&app_password=ABCD-EFGH-JKLM-NPQR&csrf_token=test-csrf"
 	req := httptest.NewRequest(http.MethodPost, "/devices/add", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "test-csrf"})
 	req.SetBasicAuth("test+<script>alert(1)</script>@example.com", "testpass")
 	w := httptest.NewRecorder()
 
@@ -531,5 +535,52 @@ func TestExtractEmailFromAutodiscoverXML(t *testing.T) {
 	email := extractEmailFromAutodiscoverXML(xmlBody)
 	if email != "test@example.com" {
 		t.Errorf("Expected email 'test@example.com', got '%s'", email)
+	}
+}
+
+func TestHandleAutodiscover_RejectsOversizedAndInjectedBodies(t *testing.T) {
+	handler := setupTestHandler()
+
+	// Oversized body (> 1 MiB) should be rejected with 413.
+	oversized := strings.Repeat("a", (1<<20)+64)
+	req := httptest.NewRequest(http.MethodPost, "/autodiscover/autodiscover.xml", strings.NewReader(oversized))
+	w := httptest.NewRecorder()
+	handler.HandleAutodiscover(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body status = %d, want 413", w.Code)
+	}
+
+	// XML-injected email should be rejected with 400.
+	injected := `<Autodiscover><Request><EMailAddress>user@example.com&lt;/LoginName&gt;&lt;Evil/&gt;</EMailAddress></Request></Autodiscover>`
+	req2 := httptest.NewRequest(http.MethodPost, "/autodiscover/autodiscover.xml", strings.NewReader(injected))
+	w2 := httptest.NewRecorder()
+	handler.HandleAutodiscover(w2, req2)
+	if w2.Code != http.StatusBadRequest {
+		t.Fatalf("injected body status = %d, want 400", w2.Code)
+	}
+}
+
+func TestWebUICSRFProtection(t *testing.T) {
+	handler := setupTestWebUIHandler()
+
+	// POST /devices/add without CSRF token -> 403
+	req := httptest.NewRequest(http.MethodPost, "/devices/add", strings.NewReader("device_name=Phone&platform=android"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth("test+<script>alert(1)</script>@example.com", "testpass")
+	w := httptest.NewRecorder()
+	handler.HandleAddDevice(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("add without CSRF status = %d, want 403", w.Code)
+	}
+
+	// POST /devices/revoke with mismatched CSRF token -> 403
+	req2 := httptest.NewRequest(http.MethodPost, "/devices/revoke", strings.NewReader("device_id=123&csrf_token=wrong"))
+	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req2.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "expected"})
+	req2.SetBasicAuth("test+<script>alert(1)</script>@example.com", "testpass")
+	w2 := httptest.NewRecorder()
+	handler.HandleRevokeDevice(w2, req2)
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("revoke with mismatched CSRF status = %d, want 403", w2.Code)
 	}
 }
