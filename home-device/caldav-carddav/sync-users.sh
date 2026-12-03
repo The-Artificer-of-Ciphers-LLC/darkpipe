@@ -12,6 +12,7 @@ set -euo pipefail
 
 USERS_FILE="${USERS_FILE:-./caldav-carddav/radicale/users}"
 SETUP_SCRIPT="${SETUP_SCRIPT:-./caldav-carddav/setup-collections.sh}"
+RADICALE_CONTAINER="${RADICALE_CONTAINER:-radicale}"
 
 usage() {
     echo "Usage: $0 <mail-server-type> [--user <user@domain>] [--password <password>]"
@@ -76,25 +77,31 @@ get_postfix_dovecot_users() {
         exit 1
     fi
 
-    # Extract usernames (before the colon)
-    cut -d: -f1 "$dovecot_users"
+    # Extract usernames (before the colon), ignoring comment and blank lines
+    grep -v '^[[:space:]]*#' "$dovecot_users" | grep -v '^[[:space:]]*$' | cut -d: -f1
 }
 
 create_collections_for_user() {
     local user="$1"
 
-    # Check if collections already exist
+    # Check if collections already exist (locally or inside radicale container)
     local collections_dir="${COLLECTIONS_DIR:-/data/collections/collection-root}"
     if [ -d "${collections_dir}/${user}" ]; then
         echo "Collections already exist for ${user}, skipping creation"
         return
+    elif [ ! -d "/data/collections" ] && command -v docker >/dev/null 2>&1 && \
+         docker exec "$RADICALE_CONTAINER" test -d "${collections_dir}/${user}" 2>/dev/null; then
+        echo "Collections already exist for ${user} in ${RADICALE_CONTAINER}, skipping creation"
+        return
     fi
 
-    # Run setup script to create default collections
+    # Run setup script to create default collections (handles docker exec when on host)
     if [ -x "$SETUP_SCRIPT" ]; then
         "$SETUP_SCRIPT" "$user"
+    elif [ -f "$SETUP_SCRIPT" ]; then
+        bash "$SETUP_SCRIPT" "$user"
     else
-        echo "Warning: Setup script not found or not executable at ${SETUP_SCRIPT}"
+        echo "Warning: Setup script not found at ${SETUP_SCRIPT}"
         echo "Run manually: ${SETUP_SCRIPT} ${user}"
     fi
 }
@@ -158,8 +165,9 @@ fi
 
 # Sync each user
 for user in "${USERS_TO_SYNC[@]}"; do
-    # Skip empty lines
+    # Skip empty lines and comment lines
     [ -z "$user" ] && continue
+    [[ "$user" == \#* ]] && continue
 
     # Get password (interactive if not provided)
     if [ -z "$PASSWORD" ]; then
