@@ -58,7 +58,8 @@ smtpd_tls_received_header = yes
 smtp_tls_session_cache_database = lmdb:${data_directory}/smtp_scache
 smtpd_tls_session_cache_database = lmdb:${data_directory}/smtpd_scache
 
-# Relay restrictions
+# Relay domains and restrictions
+relay_domains = ${RELAY_DOMAIN}
 smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
 
 # Logging and queue

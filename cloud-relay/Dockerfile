@@ -52,7 +52,10 @@ COPY --from=builder /build/relay-daemon /usr/local/bin/relay-daemon
 # Copy Postfix configuration files
 COPY cloud-relay/postfix-config/main.cf /etc/postfix/main.cf.template
 COPY cloud-relay/postfix-config/master.cf /etc/postfix/master.cf
-COPY cloud-relay/postfix-config/transport /etc/postfix/transport
+COPY cloud-relay/postfix-config/transport /etc/postfix/transport.template
+
+# Preserve /etc/postfix defaults (including templates) for read_only tmpfs mount
+RUN cp -a /etc/postfix /etc/postfix-defaults
 
 # Copy entrypoint script
 COPY cloud-relay/entrypoint.sh /entrypoint.sh

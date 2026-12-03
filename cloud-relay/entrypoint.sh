@@ -46,8 +46,15 @@ fi
 
 echo "Configuring Postfix for hostname=$RELAY_HOSTNAME domain=$RELAY_DOMAIN"
 
-# Use envsubst to replace placeholders in main.cf
-envsubst < /etc/postfix/main.cf.template > /etc/postfix/main.cf
+# Populate /etc/postfix from image defaults (required when /etc/postfix is a tmpfs under read_only: true)
+if [ -d /etc/postfix-defaults ]; then
+  cp -a /etc/postfix-defaults/. /etc/postfix/
+fi
+
+# Use envsubst restricted to RELAY_HOSTNAME and RELAY_DOMAIN so Postfix variables
+# like $mydomain and ${data_directory} are preserved
+envsubst '${RELAY_HOSTNAME} ${RELAY_DOMAIN}' < /etc/postfix/main.cf.template > /etc/postfix/main.cf
+envsubst '${RELAY_HOSTNAME} ${RELAY_DOMAIN}' < /etc/postfix/transport.template > /etc/postfix/transport
 
 # Hash the transport map (LMDB format)
 echo "Creating transport map..."
