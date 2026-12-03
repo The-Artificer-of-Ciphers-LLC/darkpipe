@@ -5,7 +5,9 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/darkpipe/darkpipe/dns/provider"
 )
@@ -44,9 +46,25 @@ type ProviderAdapter struct {
 	caps  ProviderCapabilities
 }
 
+var newProviderFromDetection = provider.NewProviderFromDetection
+
+func isManualGuideError(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "DNS provider could not be detected") ||
+		strings.Contains(msg, "manual DNS guide") ||
+		strings.Contains(msg, "manually using the generated guide")
+}
+
 func NewProviderAdapter(ctx context.Context, domain string) (*ProviderAdapter, error) {
-	p, err := provider.NewProviderFromDetection(ctx, domain, nil)
-	if err != nil || p == nil {
+	p, err := newProviderFromDetection(ctx, domain, nil)
+	if err != nil {
+		var manualErr ErrManualGuideRequired
+		if errors.As(err, &manualErr) || isManualGuideError(err) {
+			return nil, ErrManualGuideRequired{Provider: "unknown", Domain: domain}
+		}
+		return nil, fmt.Errorf("failed to initialize DNS provider for %s: %w", domain, err)
+	}
+	if p == nil {
 		return nil, ErrManualGuideRequired{Provider: "unknown", Domain: domain}
 	}
 

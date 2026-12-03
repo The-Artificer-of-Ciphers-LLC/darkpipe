@@ -13,6 +13,8 @@ import (
 	"github.com/darkpipe/darkpipe/dns/authtest"
 	"github.com/darkpipe/darkpipe/dns/dkim"
 	"github.com/darkpipe/darkpipe/dns/provider"
+	_ "github.com/darkpipe/darkpipe/dns/provider/cloudflare"
+	_ "github.com/darkpipe/darkpipe/dns/provider/route53"
 	"github.com/darkpipe/darkpipe/dns/records"
 	"github.com/darkpipe/darkpipe/dns/validator"
 )
