@@ -151,14 +151,15 @@ func (s *StatusAggregator) GetStatus(ctx context.Context) (*SystemStatus, error)
 
 	// Compute overall status via evaluation module
 	eval := s.evaluator.Evaluate(healtheval.Snapshot{
-		HealthStatus: healthSummary.Status,
-		Checks: toEvalChecks(healthSummary.Checks),
-		QueueDepth: queueSummary.Depth,
-		QueueStuck: queueSummary.Stuck,
-		Delivered: deliverySummary.Delivered,
-		Deferred: deliverySummary.Deferred,
-		Bounced: deliverySummary.Bounced,
-		Total: deliverySummary.Total,
+		HealthStatus:        healthSummary.Status,
+		Checks:              toEvalChecks(healthSummary.Checks),
+		QueueDepth:          queueSummary.Depth,
+		QueueStuck:          queueSummary.Stuck,
+		Delivered:           deliverySummary.Delivered,
+		Deferred:            deliverySummary.Deferred,
+		Bounced:             deliverySummary.Bounced,
+		Total:               deliverySummary.Total,
+		HasCerts:            len(certSummary.Certificates) > 0,
 		DaysUntilCertExpiry: certSummary.DaysUntilExpiry,
 	})
 

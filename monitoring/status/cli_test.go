@@ -6,7 +6,11 @@ package status
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -238,5 +242,120 @@ func TestCheckCLIAlertsWithFile(t *testing.T) {
 	// Should show warning about 2 alerts
 	if !strings.Contains(output, "2 pending alert") {
 		t.Errorf("Expected warning about 2 alerts, got: %s", output)
+	}
+}
+
+func TestRunStatusOnce_ExitCodesAndJSON(t *testing.T) {
+	cases := []struct {
+		name       string
+		status     *SystemStatus
+		fetchErr   error
+		jsonOutput bool
+		wantCode   int
+		wantOut    string
+		wantErr    string
+	}{
+		{
+			name:       "healthy human",
+			status:     &SystemStatus{OverallStatus: "healthy"},
+			jsonOutput: false,
+			wantCode:   0,
+			wantOut:    "DarkPipe System Status",
+		},
+		{
+			name:       "degraded json",
+			status:     &SystemStatus{OverallStatus: "degraded"},
+			jsonOutput: true,
+			wantCode:   0,
+			wantOut:    `"overall_status": "degraded"`,
+		},
+		{
+			name:       "unhealthy",
+			status:     &SystemStatus{OverallStatus: "unhealthy"},
+			jsonOutput: true,
+			wantCode:   1,
+			wantOut:    `"overall_status": "unhealthy"`,
+		},
+		{
+			name:     "fetch error",
+			fetchErr: errors.New("connection refused"),
+			wantCode: 1,
+			wantErr:  "connection refused",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			old := os.Stdout
+			r, w, _ := os.Pipe()
+			os.Stdout = w
+
+			var errBuf bytes.Buffer
+			code := runStatusOnce(context.Background(), func(context.Context) (*SystemStatus, error) {
+				return tc.status, tc.fetchErr
+			}, tc.jsonOutput, &errBuf)
+
+			w.Close()
+			os.Stdout = old
+
+			var outBuf bytes.Buffer
+			outBuf.ReadFrom(r)
+
+			if code != tc.wantCode {
+				t.Errorf("exit code = %d, want %d", code, tc.wantCode)
+			}
+			if tc.wantOut != "" && !strings.Contains(outBuf.String(), tc.wantOut) {
+				t.Errorf("stdout %q missing %q", outBuf.String(), tc.wantOut)
+			}
+			if tc.wantErr != "" && !strings.Contains(errBuf.String(), tc.wantErr) {
+				t.Errorf("stderr %q missing %q", errBuf.String(), tc.wantErr)
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestFetchStatusFromURL(t *testing.T) {
+	var seenPath string
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			seenPath = r.URL.Path
+			body := `{"overall_status":"healthy","health":{"status":"up","checks":[]}}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	st, err := fetchStatusFromURL(context.Background(), client, "http://localhost:8090")
+	if err != nil {
+		t.Fatalf("fetchStatusFromURL unexpected error: %v", err)
+	}
+	if seenPath != "/status/api" {
+		t.Errorf("expected normalized path /status/api, got %q", seenPath)
+	}
+	if st.OverallStatus != "healthy" {
+		t.Errorf("expected overall_status healthy, got %q", st.OverallStatus)
+	}
+}
+
+func TestFetchStatusFromURL_HTTPError(t *testing.T) {
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Body:       io.NopCloser(strings.NewReader("unavailable")),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	if _, err := fetchStatusFromURL(context.Background(), client, "http://localhost:8090/status/api"); err == nil {
+		t.Fatal("expected error for HTTP 503")
 	}
 }

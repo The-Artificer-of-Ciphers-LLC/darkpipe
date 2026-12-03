@@ -33,6 +33,7 @@ type CertWatcher struct {
 	warnDays        int      // Days before expiry to warn (default: 14)
 	criticalDays    int      // Days before expiry to alert critical (default: 7)
 	renewalFraction float64  // Fraction of lifetime before renewal (default: 2/3)
+	rotationDays    int      // Configured rotation period in days (0 = use renewalFraction; 30, 60, or 90)
 }
 
 // NewCertWatcher creates a certificate watcher with default thresholds.
@@ -44,6 +45,33 @@ func NewCertWatcher(paths []string) *CertWatcher {
 		criticalDays:    7,
 		renewalFraction: 2.0 / 3.0,
 	}
+}
+
+// NewCertWatcherWithRotation creates a certificate watcher with a validated
+// rotation period (30, 60, or 90 days; 0 defaults to DefaultRotationDays).
+func NewCertWatcherWithRotation(paths []string, rotationDays int) (*CertWatcher, error) {
+	validDays, err := ValidateRotationDays(rotationDays)
+	if err != nil {
+		return nil, err
+	}
+	w := NewCertWatcher(paths)
+	w.rotationDays = validDays
+	return w, nil
+}
+
+// WithRotationDays sets a validated rotation period (30, 60, or 90 days; 0 defaults to 60).
+func (w *CertWatcher) WithRotationDays(days int) (*CertWatcher, error) {
+	validDays, err := ValidateRotationDays(days)
+	if err != nil {
+		return nil, err
+	}
+	w.rotationDays = validDays
+	return w, nil
+}
+
+// RotationDays returns the configured rotation period in days (0 if unset).
+func (w *CertWatcher) RotationDays() int {
+	return w.rotationDays
 }
 
 // WithThresholds sets custom alert thresholds.
@@ -90,6 +118,9 @@ func (w *CertWatcher) CheckCert(certPath string) (*CertInfo, error) {
 	// Use rounded day math to avoid boundary flakes from cert timestamp precision.
 	elapsedDays := int(math.Round(elapsed.Hours() / 24))
 	renewDays := int(math.Round((lifetime.Hours() / 24) * w.renewalFraction))
+	if w.rotationDays > 0 && w.rotationDays < renewDays {
+		renewDays = w.rotationDays
+	}
 	shouldRenew := elapsedDays >= renewDays
 	shouldWarn := daysLeft <= w.warnDays
 	shouldCritical := daysLeft <= w.criticalDays

@@ -331,3 +331,77 @@ func TestCertWatcher_CheckAll(t *testing.T) {
 		t.Error("cert2 not found in results")
 	}
 }
+
+func TestNewCertWatcherWithRotation(t *testing.T) {
+	for _, valid := range []int{0, 30, 60, 90} {
+		w, err := NewCertWatcherWithRotation([]string{"/tmp/a.pem"}, valid)
+		if err != nil {
+			t.Fatalf("NewCertWatcherWithRotation(%d) unexpected err: %v", valid, err)
+		}
+		want := valid
+		if valid == 0 {
+			want = DefaultRotationDays
+		}
+		if w.RotationDays() != want {
+			t.Errorf("RotationDays() = %d, want %d", w.RotationDays(), want)
+		}
+	}
+
+	if _, err := NewCertWatcherWithRotation([]string{"/tmp/a.pem"}, 45); err == nil {
+		t.Fatal("expected error for invalid rotationDays=45")
+	}
+}
+
+func TestCertWatcher_RotationDays_30_60_90(t *testing.T) {
+	tmpDir := t.TempDir()
+	now := time.Now()
+
+	// 90-day cert at day 35 (55 days remaining)
+	certPEM, err := generateTestCert(now.AddDate(0, 0, -35), now.AddDate(0, 0, 55))
+	if err != nil {
+		t.Fatalf("Failed to generate test cert: %v", err)
+	}
+	certPath := filepath.Join(tmpDir, "90d.pem")
+	if err := os.WriteFile(certPath, certPEM, 0644); err != nil {
+		t.Fatalf("Failed to write cert file: %v", err)
+	}
+
+	// With 30-day rotation: 35 >= 30 -> ShouldRenew=true
+	w30, err := NewCertWatcherWithRotation([]string{certPath}, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info30, err := w30.CheckCert(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info30.ShouldRenew {
+		t.Error("expected ShouldRenew=true for 30-day rotation at day 35")
+	}
+
+	// With 60-day rotation: 35 < 60 -> ShouldRenew=false
+	w60, err := NewCertWatcherWithRotation([]string{certPath}, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info60, err := w60.CheckCert(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info60.ShouldRenew {
+		t.Error("expected ShouldRenew=false for 60-day rotation at day 35")
+	}
+
+	// With 90-day rotation: 35 < min(90, 60) -> ShouldRenew=false
+	w90, err := NewCertWatcherWithRotation([]string{certPath}, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info90, err := w90.CheckCert(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info90.ShouldRenew {
+		t.Error("expected ShouldRenew=false for 90-day rotation at day 35")
+	}
+}
