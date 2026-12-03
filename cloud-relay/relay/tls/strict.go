@@ -16,6 +16,9 @@ type StrictMode struct {
 	Enabled            bool   // Whether strict mode is enabled
 	RefuseAllPlaintext bool   // Refuse ALL plaintext connections (not per-domain)
 	PolicyMapPath      string // Path to Postfix TLS policy map
+
+	runCmd           func(name string, args ...string) ([]byte, error)
+	isPostfixRunning func() bool
 }
 
 // NewStrictMode creates a new strict mode manager with default settings.
@@ -45,8 +48,7 @@ func (s *StrictMode) GeneratePolicyMap() error {
 	}
 
 	// Hash the policy map using postmap (LMDB format)
-	cmd := exec.Command("postmap", fmt.Sprintf("lmdb:%s", s.PolicyMapPath))
-	if output, err := cmd.CombinedOutput(); err != nil {
+	if output, err := s.execCommand("postmap", fmt.Sprintf("lmdb:%s", s.PolicyMapPath)); err != nil {
 		return fmt.Errorf("failed to run postmap: %w (output: %s)", err, output)
 	}
 
@@ -63,8 +65,8 @@ func (s *StrictMode) ApplyToPostfix() error {
 	// Set TLS security level to 'encrypt' for both inbound and outbound
 	// This means TLS is REQUIRED for all connections
 	commands := [][]string{
-		{"postconf", "-e", "smtp_tls_security_level=encrypt"},   // Outbound (relay to remote MTAs)
-		{"postconf", "-e", "smtpd_tls_security_level=encrypt"},  // Inbound (accept from internet)
+		{"postconf", "-e", "smtp_tls_security_level=encrypt"},  // Outbound (relay to remote MTAs)
+		{"postconf", "-e", "smtpd_tls_security_level=encrypt"}, // Inbound (accept from internet)
 	}
 
 	if s.RefuseAllPlaintext {
@@ -72,20 +74,7 @@ func (s *StrictMode) ApplyToPostfix() error {
 		commands = append(commands, []string{"postconf", "-e", fmt.Sprintf("smtp_tls_policy_maps=lmdb:%s", s.PolicyMapPath)})
 	}
 
-	for _, cmdArgs := range commands {
-		cmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("failed to run %v: %w (output: %s)", cmdArgs, err, output)
-		}
-	}
-
-	// Reload Postfix to apply changes
-	cmd := exec.Command("postfix", "reload")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to reload postfix: %w (output: %s)", err, output)
-	}
-
-	return nil
+	return s.applyCommandsAndReload(commands)
 }
 
 // DisableStrictMode reverts Postfix to opportunistic TLS ('may' security level).
@@ -94,21 +83,39 @@ func (s *StrictMode) DisableStrictMode() error {
 	commands := [][]string{
 		{"postconf", "-e", "smtp_tls_security_level=may"},
 		{"postconf", "-e", "smtpd_tls_security_level=may"},
-		{"postconf", "-e", "smtp_tls_policy_maps="},  // Clear policy maps
+		{"postconf", "-e", "smtp_tls_policy_maps="}, // Clear policy maps
 	}
 
+	return s.applyCommandsAndReload(commands)
+}
+
+func (s *StrictMode) applyCommandsAndReload(commands [][]string) error {
 	for _, cmdArgs := range commands {
-		cmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
-		if output, err := cmd.CombinedOutput(); err != nil {
+		if output, err := s.execCommand(cmdArgs[0], cmdArgs[1:]...); err != nil {
 			return fmt.Errorf("failed to run %v: %w (output: %s)", cmdArgs, err, output)
 		}
 	}
 
-	// Reload Postfix to apply changes
-	cmd := exec.Command("postfix", "reload")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to reload postfix: %w (output: %s)", err, output)
+	// Reload Postfix only if it is already running to avoid racing startup
+	if s.postfixRunning() {
+		if output, err := s.execCommand("postfix", "reload"); err != nil {
+			return fmt.Errorf("failed to reload postfix: %w (output: %s)", err, output)
+		}
 	}
 
 	return nil
+}
+
+func (s *StrictMode) execCommand(name string, args ...string) ([]byte, error) {
+	if s.runCmd != nil {
+		return s.runCmd(name, args...)
+	}
+	return exec.Command(name, args...).CombinedOutput()
+}
+
+func (s *StrictMode) postfixRunning() bool {
+	if s.isPostfixRunning != nil {
+		return s.isPostfixRunning()
+	}
+	return exec.Command("postfix", "status").Run() == nil
 }

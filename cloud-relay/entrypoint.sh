@@ -81,6 +81,29 @@ else
   echo "TLS certificates found at $CERT_PATH"
 fi
 
+# Apply strict TLS mode before Postfix starts (RELAY-05)
+if [ "${RELAY_STRICT_MODE:-false}" = "true" ]; then
+  echo "Applying strict TLS mode (RELAY_STRICT_MODE=true)..."
+  cat <<'EOF' > /etc/postfix/tls_policy
+# DarkPipe TLS strict mode policy map
+# Generated automatically - do not edit manually
+* encrypt
+EOF
+  postmap lmdb:/etc/postfix/tls_policy
+  postconf -e "smtp_tls_security_level=encrypt"
+  postconf -e "smtp_tls_policy_maps=lmdb:/etc/postfix/tls_policy"
+  if [ -f "$CERT_PATH" ]; then
+    postconf -e "smtpd_tls_security_level=encrypt"
+  fi
+fi
+
+# Route Postfix logs to both stdout (docker logs) and RELAY_POSTFIX_LOG_PATH for TLSMonitor (RELAY-06)
+POSTFIX_LOG_PATH="${RELAY_POSTFIX_LOG_PATH:-/tmp/postfix-tls.log}"
+: > "$POSTFIX_LOG_PATH"
+postconf -e "maillog_file=$POSTFIX_LOG_PATH"
+tail -f "$POSTFIX_LOG_PATH" &
+LOG_TAIL_PID=$!
+
 # Start certificate watcher in background
 # This monitors cert mtime and reloads Postfix when certificates are renewed
 echo "Starting certificate watcher..."
@@ -108,7 +131,11 @@ echo "Starting certificate watcher..."
       # If certs just became available and TLS was disabled, re-enable it
       if postconf smtpd_tls_security_level | grep -q "none"; then
         echo "Certificates now available, enabling TLS..."
-        postconf -e "smtpd_tls_security_level=may"
+        if [ "${RELAY_STRICT_MODE:-false}" = "true" ]; then
+          postconf -e "smtpd_tls_security_level=encrypt"
+        else
+          postconf -e "smtpd_tls_security_level=may"
+        fi
         postfix reload
       fi
     fi
@@ -122,7 +149,7 @@ echo "Starting relay daemon..."
 RELAY_PID=$!
 
 # Trap SIGTERM to gracefully stop all processes
-trap 'echo "Stopping services..."; postfix stop; kill $RELAY_PID $CERT_WATCHER_PID 2>/dev/null; wait $RELAY_PID' SIGTERM SIGINT
+trap 'echo "Stopping services..."; postfix stop; kill $RELAY_PID $CERT_WATCHER_PID $LOG_TAIL_PID 2>/dev/null; wait $RELAY_PID' SIGTERM SIGINT
 
 # Start Postfix in foreground
 echo "Starting Postfix..."
