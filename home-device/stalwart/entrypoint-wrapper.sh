@@ -49,5 +49,19 @@ fi
 
 echo "Starting Stalwart for domain: ${MAIL_DOMAIN}"
 
-# Execute the original stalwart-mail binary with all arguments
-exec /usr/local/bin/stalwart-mail "$@"
+# Detect Stalwart binary (v1.x uses stalwart, v0.15 uses stalwart-mail)
+if [ -x /usr/local/bin/stalwart ]; then
+  STALWART_BIN="/usr/local/bin/stalwart"
+elif [ -x /usr/local/bin/stalwart-mail ]; then
+  STALWART_BIN="/usr/local/bin/stalwart-mail"
+else
+  echo "ERROR: Neither /usr/local/bin/stalwart nor /usr/local/bin/stalwart-mail found" >&2
+  exit 1
+fi
+
+# Execute the Stalwart binary; default to our config path if no args were passed
+if [ $# -eq 0 ]; then
+  exec "$STALWART_BIN" --config /opt/stalwart-mail/etc/config.toml
+else
+  exec "$STALWART_BIN" "$@"
+fi

@@ -5,7 +5,8 @@
 #
 # Target size: <50MB (Alpine base ~5MB + Postfix ~15MB + wireguard-tools ~5MB + Go binary ~3-5MB + gettext ~2MB = ~30-35MB)
 
-FROM golang:1.26-alpine AS builder
+ARG GO_IMAGE=golang:1.26-alpine
+FROM ${GO_IMAGE} AS builder
 
 # Build arguments for multi-architecture support
 ARG TARGETARCH
@@ -27,16 +28,16 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath -ldflags="-
 # RUN apk add --no-cache upx && upx --best relay-daemon
 
 # Stage 2: Runtime
-FROM alpine:3.21
+ARG BASE_IMAGE=alpine:latest
+FROM ${BASE_IMAGE}
 
 # Build arguments for OCI labels
 ARG VERSION=dev
 
 # Install Postfix, WireGuard tools, CA certificates, gettext, and netcat for health checks
 # Use --no-cache to avoid storing the apk cache layer (~20MB savings)
-# Pin Postfix version for reproducibility
 RUN apk add --no-cache \
-    postfix~=3.9 \
+    postfix \
     postfix-doc \
     ca-certificates \
     wireguard-tools \

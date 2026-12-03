@@ -1,6 +1,6 @@
 # Stalwart Mail Server Configuration
 # Documentation: https://stalw.art/docs/
-# Version: 0.15.4 (v1.0 expected Q2 2026)
+# Version: latest (Stalwart 1.x)
 #
 # SECURITY NOTE: This configuration uses self-signed TLS certificates.
 # Mail clients will need to accept the certificate. For production use

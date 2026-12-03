@@ -219,7 +219,7 @@ func postfixDovecotService(cfg *config.Config) *ComposeService {
 // roundcubeService returns the Roundcube webmail service configuration
 func roundcubeService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
-		Image:         "roundcube/roundcubemail:1.6.13",
+		Image:         "roundcube/roundcubemail:latest",
 		Profiles:      []string{"home-device"},
 		ContainerName: "roundcube",
 		Restart:       "unless-stopped",
@@ -257,7 +257,7 @@ func roundcubeService(cfg *config.Config) *ComposeService {
 // snappymailService returns the SnappyMail webmail service configuration
 func snappymailService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
-		Image:         "djmaze/snappymail:2.38.2",
+		Image:         "djmaze/snappymail:latest",
 		Profiles:      []string{"home-device"},
 		ContainerName: "snappymail",
 		Restart:       "unless-stopped",
@@ -296,7 +296,7 @@ func snappymailService(cfg *config.Config) *ComposeService {
 // radicaleService returns the Radicale CalDAV/CardDAV service configuration
 func radicaleService(cfg *config.Config) *ComposeService {
 	return &ComposeService{
-		Image:         "tomsquest/docker-radicale:3.6.0",
+		Image:         "tomsquest/docker-radicale:latest",
 		Profiles:      []string{"home-device"},
 		ContainerName: "radicale",
 		Restart:       "unless-stopped",

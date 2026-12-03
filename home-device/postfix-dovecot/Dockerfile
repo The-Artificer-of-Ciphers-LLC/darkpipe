@@ -6,8 +6,9 @@
 
 # Build arguments available before FROM (for FROM image selection)
 ARG TARGETARCH
+ARG BASE_IMAGE=alpine:latest
 
-FROM alpine:3.21
+FROM ${BASE_IMAGE}
 
 # Re-declare after FROM for use in LABEL instructions
 ARG VERSION=dev
