@@ -1,0 +1,164 @@
+name: Upstream Container Watch
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  packages: read
+  security-events: read
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    outputs:
+      updates_available: ${{ steps.check.outputs.updates_available }}
+      security_updates: ${{ steps.check.outputs.security_updates }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check upstream containers and changelogs
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/check-upstream-containers.py --mode report --json-out upstream-check.json --markdown-out upstream-report.md
+          python3 -c "
+          import json, os
+          with open('upstream-check.json') as f:
+              d = json.load(f)
+          updates = 'true' if d.get('updates_available') else 'false'
+          sec = 'true' if d.get('security_updates') else 'false'
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write(f'updates_available={updates}\n')
+              out.write(f'security_updates={sec}\n')
+          print(f'updates_available={updates}, security_updates={sec}')
+          "
+
+      - name: Upload upstream container report
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-container-report
+          path: upstream-report.md
+
+  scan-published-images:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - cloud-relay
+          - home-stalwart
+          - home-maddy
+          - home-postfix-dovecot
+          - home-profile-server
+    steps:
+      - name: Normalize repository name
+        id: repo
+        run: |
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "repo_lower=${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+
+      - name: Scan published GHCR image with Trivy
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: ghcr.io/${{ steps.repo.outputs.repo_lower }}/${{ matrix.image }}:latest
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          severity: 'HIGH,CRITICAL'
+          output: 'trivy-results.txt'
+
+      - name: Append Trivy scan summary
+        if: always()
+        run: |
+          echo "### Trivy Scan: \`${{ matrix.image }}:latest\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f trivy-results.txt ]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat trivy-results.txt >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No Trivy output file generated." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  validate-latest-builds:
+    if: ${{ needs.check-upstream.outputs.updates_available == 'true' || github.event_name == 'workflow_dispatch' }}
+    needs: [check-upstream]
+    uses: ./.github/workflows/build-prebuilt.yml
+    with:
+      push: false
+
+  open-update-pr:
+    if: ${{ needs.check-upstream.outputs.updates_available == 'true' }}
+    needs: [check-upstream, validate-latest-builds]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Update upstream containers manifest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/check-upstream-containers.py --mode update-manifest
+
+      - name: Download upstream container report
+        uses: actions/download-artifact@v4
+        with:
+          name: upstream-container-report
+          path: upstream-report
+
+      - name: Open or update upstream container PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SECURITY_UPDATES: ${{ needs.check-upstream.outputs.security_updates }}
+        run: |
+          if git diff --quiet deploy/upstream-containers.json; then
+            echo "No changes to deploy/upstream-containers.json; skipping PR."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          BRANCH="chore/upstream-container-updates"
+          git checkout -B "$BRANCH"
+          git add deploy/upstream-containers.json
+          git commit -m "chore(containers): update upstream container manifest"
+          git push --force-with-lease origin "$BRANCH"
+
+          cat > pr-body.md <<'EOF'
+          ## Upstream Container Updates
+
+          Automated check detected new upstream container releases and validated multi-arch (`linux/amd64`, `linux/arm64`) builds.
+
+          ### Point-Release Instructions
+          1. Review the upstream changelog and CVE highlights below for any breaking changes.
+          2. Merge this PR once checks pass.
+          3. Bump `deploy/templates/truenas-scale/app.yaml` if needed, run `bash scripts/release-preflight.sh vX.Y.(Z+1)`, and tag `vX.Y.(Z+1)` to publish a point release.
+
+          EOF
+
+          if [ -s upstream-report/upstream-report.md ]; then
+            cat upstream-report/upstream-report.md >> pr-body.md
+          fi
+
+          TITLE="chore(containers): upstream container updates"
+          LABEL_ARGS=()
+          if [ "$SECURITY_UPDATES" = "true" ]; then
+            TITLE="security(containers): upstream container security updates"
+            gh label create security --color "d73a4a" --description "Security update" --force --repo "${{ github.repository }}"
+            gh label create point-release --color "fbca04" --description "Point release recommended" --force --repo "${{ github.repository }}"
+            LABEL_ARGS+=(--label "security" --label "point-release")
+          fi
+
+          EXISTING_PR=$(gh pr list --repo "${{ github.repository }}" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --repo "${{ github.repository }}" --title "$TITLE" --body-file pr-body.md
+            if [ "$SECURITY_UPDATES" = "true" ]; then
+              gh pr edit "$EXISTING_PR" --repo "${{ github.repository }}" --add-label "security,point-release"
+            fi
+          else
+            gh pr create --repo "${{ github.repository }}" --head "$BRANCH" --base main --title "$TITLE" --body-file pr-body.md "${LABEL_ARGS[@]}"
+          fi
