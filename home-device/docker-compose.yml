@@ -289,15 +289,18 @@ services:
       - /tmp
       - /run
     ports:
-      - "11334:11334"  # Web UI (optional - for admin access to stats)
+      - "127.0.0.1:11334:11334"  # Web UI (localhost only - optional admin access to stats)
     environment:
       # DKIM signing selector. Must match the selector published by dns-setup
       # (e.g., darkpipe-2026q4). Defaults to "darkpipe" when unset.
       - DKIM_SELECTOR=${DKIM_SELECTOR:-darkpipe}
+      # Optional password for Rspamd controller web UI (127.0.0.1:11334).
+      # When unset, controller access is restricted to secure_ip (localhost).
+      - RSPAMD_CONTROLLER_PASSWORD=${RSPAMD_CONTROLLER_PASSWORD:-}
     command:
       - /bin/sh
       - -c
-      - 'printf "selector = \"%s\";\n" "${DKIM_SELECTOR:-darkpipe}" > /tmp/dkim_selector.inc && exec /usr/bin/rspamd -f'
+      - 'printf "selector = \"%s\";\n" "${DKIM_SELECTOR:-darkpipe}" > /tmp/dkim_selector.inc && if [ -n "$$RSPAMD_CONTROLLER_PASSWORD" ]; then pw_hash=$$(rspamadm pw -q -p "$$RSPAMD_CONTROLLER_PASSWORD" 2>/dev/null || printf "%s" "$$RSPAMD_CONTROLLER_PASSWORD"); printf "password = \"%s\";\nenable_password = \"%s\";\n" "$$pw_hash" "$$pw_hash" > /tmp/worker-controller.inc; else rm -f /tmp/worker-controller.inc; fi && exec /usr/bin/rspamd -f'
     volumes:
       - ./spam-filter/rspamd/local.d:/etc/rspamd/local.d:ro
       - ./spam-filter/rspamd/override.d:/etc/rspamd/override.d:ro

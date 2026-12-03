@@ -1,15 +1,13 @@
 # Rspamd web UI controller configuration
-# Access at http://localhost:11334
+# Access at http://127.0.0.1:11334 (bound to localhost only in docker-compose.yml)
 
-# Password for read-only access (view stats and reports)
-# Generated with: echo 'yourPassword' | rspamadm pw
-# Default password: changeThisPassword123
-# IMPORTANT: Change this password before production deployment
-password = "$2$ky8w8dzmtkke5meupo3ux8tptjgo8cay$wi1m1ykjo6i4eqtqctf6k1sm3u5b8e1imnzjnmhdbm1hn37nciby";
+# Restrict unauthenticated controller access to localhost by default.
+# Do NOT ship a hardcoded default password; set RSPAMD_CONTROLLER_PASSWORD in
+# the environment to enable password authentication via /tmp/worker-controller.inc.
+secure_ip = ["127.0.0.1", "::1"];
 
-# Password for read-write access (modify configuration)
-# Using same hash as password for simplicity - change in production
-enable_password = "$2$ky8w8dzmtkke5meupo3ux8tptjgo8cay$wi1m1ykjo6i4eqtqctf6k1sm3u5b8e1imnzjnmhdbm1hn37nciby";
+# Optional runtime password configuration generated from RSPAMD_CONTROLLER_PASSWORD
+.include(try=true, priority=5) "/tmp/worker-controller.inc"
 
-# Bind to all interfaces on port 11334 (accessible within Docker network and via port mapping)
+# Bind on port 11334 inside container (host port mapping is restricted to 127.0.0.1:11334)
 bind_socket = "*:11334";

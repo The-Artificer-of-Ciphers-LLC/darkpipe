@@ -1,7 +1,10 @@
 # IP whitelist for greylisting
-# Private networks including WireGuard tunnel (10.8.0.0/24 from cloud relay)
-# Mail from these IPs bypasses greylisting
+# Loopback and internal Docker/LAN networks only.
+# WireGuard tunnel (10.8.0.0/24) is intentionally NOT whitelisted so inbound
+# internet mail forwarded from the cloud relay undergoes greylisting (MAIL-06).
+# Authenticated outbound submission (port 587) is exempted via local.d/settings.conf.
 
-10.0.0.0/8
+127.0.0.1/32
+::1/128
 172.16.0.0/12
 192.168.0.0/16
