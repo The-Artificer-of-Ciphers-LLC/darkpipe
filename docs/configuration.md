@@ -185,14 +185,16 @@ bash scripts/verify-log-redaction.sh
 
 The home device compose file uses profiles. Select exactly one mail server and one webmail; add `radicale` only when the mail server has no built-in CalDAV/CardDAV.
 
+DarkPipe uses validated latest upstream container releases rather than static version pins (see [Release Process](release-process.md#unpinned-latest-container--changelog-validation-policy)).
+
 | Profile | Component |
 |---------|-----------|
-| `stalwart` | Stalwart 0.15.4 (IMAP4rev2/JMAP, built-in CalDAV/CardDAV) |
-| `maddy` | Maddy 0.9.8 (minimal Go binary) |
+| `stalwart` | Stalwart (latest; IMAP4rev2/JMAP, built-in CalDAV/CardDAV) |
+| `maddy` | Maddy (latest; minimal Go binary) |
 | `postfix-dovecot` | Postfix + Dovecot (traditional) |
-| `roundcube` | Roundcube 1.6.13 |
-| `snappymail` | SnappyMail 2.38.2 |
-| `radicale` | Radicale 3.6.0 (Maddy / Postfix+Dovecot only) |
+| `roundcube` | Roundcube (latest) |
+| `snappymail` | SnappyMail (latest) |
+| `radicale` | Radicale (latest; Maddy / Postfix+Dovecot only) |
 
 `rspamd`, `redis`, and `profile-server` always run.
 
