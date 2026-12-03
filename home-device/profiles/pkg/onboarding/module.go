@@ -16,12 +16,13 @@ import (
 
 // Config contains onboarding generation settings.
 type Config struct {
-	Domain      string
-	Hostname    string
-	CalDAVURL   string
-	CardDAVURL  string
-	CalDAVPort  int
-	CardDAVPort int
+	Domain        string
+	Hostname      string
+	PublicBaseURL string
+	CalDAVURL     string
+	CardDAVURL    string
+	CalDAVPort    int
+	CardDAVPort   int
 }
 
 // Module is the onboarding seam for profile and QR artifacts.
@@ -235,7 +236,7 @@ func (m *DefaultModule) IssueSetupIntent(in SetupIntentInput) (*SetupIntent, err
 	if err != nil {
 		return nil, ErrGenerationFailure{Cause: err}
 	}
-	url := fmt.Sprintf("https://%s/setup?token=%s", m.config.Hostname, token)
+	url := fmt.Sprintf("%s/setup?token=%s", m.baseURL(), token)
 	return &SetupIntent{Token: token, URL: url, ExpiresAt: expiresAt, Platform: platform}, nil
 }
 
@@ -343,7 +344,7 @@ func (m *DefaultModule) GenerateQRURL(email string) (string, time.Time, error) {
 	if err != nil {
 		return "", time.Time{}, ErrGenerationFailure{Cause: err}
 	}
-	url := fmt.Sprintf("https://%s/profile/download?token=%s", m.config.Hostname, token)
+	url := fmt.Sprintf("%s/profile/download?token=%s", m.baseURL(), token)
 	return url, expiresAt, nil
 }
 
@@ -367,7 +368,7 @@ func (m *DefaultModule) generateDeferredProfileSetup(intent *SetupIntent) (*Plat
 	if !usesDeferredProfileDownload(intent.Platform) {
 		return nil, ErrUnknownPlatform{Platform: string(intent.Platform)}
 	}
-	url := fmt.Sprintf("https://%s/profile/download?token=%s", m.config.Hostname, intent.Token)
+	url := fmt.Sprintf("%s/profile/download?token=%s", m.baseURL(), intent.Token)
 	png, err := qrcode.GenerateQRCodePNG(url, 256)
 	if err != nil {
 		return nil, ErrGenerationFailure{Cause: err}
@@ -410,7 +411,7 @@ func (m *DefaultModule) generatePlatformSetup(platform Platform, email, appPassw
 		}
 
 	case PlatformAndroid:
-		autoconfigURL := fmt.Sprintf("https://%s/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=%s", host, email)
+		autoconfigURL := fmt.Sprintf("%s/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=%s", m.baseURL(), email)
 		png, err := qrcode.GenerateQRCodePNG(autoconfigURL, 256)
 		if err != nil {
 			return nil, ErrGenerationFailure{Cause: err}
@@ -464,6 +465,18 @@ func (m *DefaultModule) generatePlatformSetup(platform Platform, email, appPassw
 
 func usesDeferredProfileDownload(platform Platform) bool {
 	return platform == PlatformIOS || platform == PlatformMacOS
+}
+
+func (m *DefaultModule) baseURL() string {
+	base := strings.TrimSpace(m.config.PublicBaseURL)
+	if base != "" {
+		base = strings.TrimRight(base, "/")
+		if !strings.Contains(base, "://") {
+			return "https://" + base
+		}
+		return base
+	}
+	return fmt.Sprintf("https://%s", m.config.Hostname)
 }
 
 func profileInstallSteps() []string {

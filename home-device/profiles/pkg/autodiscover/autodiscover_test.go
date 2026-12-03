@@ -202,3 +202,20 @@ func TestGenerateAutodiscover_XMLFormat(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractEmailFromRequest_RejectsInjection(t *testing.T) {
+	valid := []byte(`<?xml version="1.0"?><Autodiscover><Request><EMailAddress>user@example.com</EMailAddress></Request></Autodiscover>`)
+	email, err := ExtractEmailFromRequest(valid)
+	if err != nil || email != "user@example.com" {
+		t.Fatalf("ExtractEmailFromRequest(valid) = (%q, %v), want (user@example.com, nil)", email, err)
+	}
+
+	injected := []byte(`<Autodiscover><Request><EMailAddress>user@example.com&lt;/LoginName&gt;&lt;Evil&gt;1</EMailAddress></Request></Autodiscover>`)
+	if _, err := ExtractEmailFromRequest(injected); err == nil {
+		t.Fatal("ExtractEmailFromRequest accepted XML-injected email")
+	}
+
+	if _, err := GenerateAutodiscover("user@example.com</LoginName><Evil/>", "mail.example.com"); err == nil {
+		t.Fatal("GenerateAutodiscover accepted invalid email with XML tags")
+	}
+}

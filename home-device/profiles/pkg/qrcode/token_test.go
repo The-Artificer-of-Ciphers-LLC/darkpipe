@@ -5,6 +5,7 @@ package qrcode
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -375,5 +376,35 @@ func TestMemoryTokenStoreConcurrency(t *testing.T) {
 		if state != ValidationStateValid {
 			t.Errorf("Token %d validation state mismatch: got %s", i, state)
 		}
+	}
+}
+
+func TestMemoryTokenStoreConsumeReleasesLockDuringCallback(t *testing.T) {
+	store := NewMemoryTokenStore()
+	token, err := store.CreateIntent("test@example.com", "Phone", "ios", time.Now().Add(15*time.Minute))
+	if err != nil {
+		t.Fatalf("CreateIntent failed: %v", err)
+	}
+
+	_, state, err := store.Consume(token, func(intent Token) error {
+		// Re-entering store methods during callback would deadlock if s.mu were held.
+		if _, err := store.Create("other@example.com", time.Now().Add(time.Minute)); err != nil {
+			return err
+		}
+		// Concurrent Consume on the same token must see ValidationStateUsed while in-flight.
+		_, innerState, innerErr := store.Consume(token, func(Token) error { return nil })
+		if innerErr != nil {
+			return innerErr
+		}
+		if innerState != ValidationStateUsed {
+			return fmt.Errorf("in-flight Consume state = %s, want used", innerState)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Consume failed: %v", err)
+	}
+	if state != ValidationStateValid {
+		t.Fatalf("state = %s, want valid", state)
 	}
 }

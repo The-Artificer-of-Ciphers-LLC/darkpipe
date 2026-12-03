@@ -190,3 +190,29 @@ func TestGenerateProfile_SSLSettings(t *testing.T) {
 		t.Error("Profile missing CalDAVUseSSL key")
 	}
 }
+
+func TestGenerateProfile_ParsesDAVHostNameFromURL(t *testing.T) {
+	gen := &ProfileGenerator{}
+	cfg := ProfileConfig{
+		Domain:       "example.com",
+		MailHostname: "mail.local",
+		Email:        "user@example.com",
+		AppPassword:  "TEST-PASS-WORD-1234",
+		CalDAVURL:    "https://webmail.example.com/dav/cal",
+		CardDAVURL:   "https://contacts.example.com/dav/card",
+		CalDAVPort:   443,
+		CardDAVPort:  443,
+	}
+
+	data, err := gen.GenerateProfile(cfg)
+	if err != nil {
+		t.Fatalf("GenerateProfile failed: %v", err)
+	}
+	dataStr := string(data)
+	if !strings.Contains(dataStr, "<string>webmail.example.com</string>") {
+		t.Errorf("expected CalDAVHostName webmail.example.com in profile, got:\n%s", dataStr)
+	}
+	if !strings.Contains(dataStr, "<string>contacts.example.com</string>") {
+		t.Errorf("expected CardDAVHostName contacts.example.com in profile, got:\n%s", dataStr)
+	}
+}

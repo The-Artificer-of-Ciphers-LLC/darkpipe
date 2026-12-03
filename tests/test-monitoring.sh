@@ -104,7 +104,7 @@ echo ""
 
 # Test status API returns queue information
 run_test "MON-01: Status API returns queue data"
-RESPONSE=$(curl -sf "${PROFILE_SERVER_URL}/status/api" || echo "{}")
+RESPONSE=$(curl -sf -u "${ADMIN_USER}:${ADMIN_PASSWORD}" "${PROFILE_SERVER_URL}/status/api" || echo "{}")
 if echo "$RESPONSE" | jq -e '.queue' > /dev/null 2>&1; then
     pass_test
 else
@@ -237,7 +237,7 @@ echo "=== Web Dashboard ==="
 echo ""
 
 run_test "Web dashboard (/status) returns HTML"
-DASH_RESPONSE=$(curl -sf "${PROFILE_SERVER_URL}/status" || echo "")
+DASH_RESPONSE=$(curl -sf -u "${ADMIN_USER}:${ADMIN_PASSWORD}" "${PROFILE_SERVER_URL}/status" || echo "")
 if echo "$DASH_RESPONSE" | grep -q "DarkPipe System Status"; then
     pass_test
 else

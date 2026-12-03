@@ -117,6 +117,9 @@
 	handle /mail/config-v1.1.xml {
 		reverse_proxy {$HOME_DEVICE_IP}:8090
 	}
+	handle /.well-known/autoconfig/mail/config-v1.1.xml {
+		reverse_proxy {$HOME_DEVICE_IP}:8090
+	}
 	handle {
 		respond "DarkPipe Autoconfig" 200
 	}

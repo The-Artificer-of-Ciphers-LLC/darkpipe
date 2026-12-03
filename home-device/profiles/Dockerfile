@@ -58,7 +58,7 @@ EXPOSE 8090
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
-    CMD wget --quiet --tries=1 --spider http://localhost:8090/health || exit 1
+    CMD wget --quiet --tries=1 --spider http://localhost:8090/health/live || exit 1
 
 # Run the profile server
 ENTRYPOINT ["/app/profile-server"]

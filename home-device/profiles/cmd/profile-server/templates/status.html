@@ -112,6 +112,11 @@
             box-shadow: 0 0 10px rgba(231, 76, 60, 0.5);
         }
 
+        .status-dot.neutral {
+            background: #95a5a6;
+            box-shadow: 0 0 10px rgba(149, 165, 166, 0.4);
+        }
+
         /* Visually hidden text for screen readers */
         .visually-hidden {
             position: absolute;
@@ -377,8 +382,8 @@
                 <!-- Certificates Card -->
                 <div class="card">
                     <h2>
-                        <span class="status-dot {{if le .Certificates.DaysUntilExpiry 7}}unhealthy{{else if le .Certificates.DaysUntilExpiry 14}}degraded{{else}}healthy{{end}}" aria-hidden="true"></span>
-                        <span class="visually-hidden">Status: {{if le .Certificates.DaysUntilExpiry 7}}Unhealthy{{else if le .Certificates.DaysUntilExpiry 14}}Degraded{{else}}Healthy{{end}} &mdash;</span>
+                        <span class="status-dot {{if eq (len .Certificates.Certificates) 0}}neutral{{else if le .Certificates.DaysUntilExpiry 7}}unhealthy{{else if le .Certificates.DaysUntilExpiry 14}}degraded{{else}}healthy{{end}}" aria-hidden="true"></span>
+                        <span class="visually-hidden">Status: {{if eq (len .Certificates.Certificates) 0}}Not configured{{else if le .Certificates.DaysUntilExpiry 7}}Unhealthy{{else if le .Certificates.DaysUntilExpiry 14}}Degraded{{else}}Healthy{{end}} &mdash;</span>
                         Certificates
                     </h2>
                     {{if .Certificates.Certificates}}

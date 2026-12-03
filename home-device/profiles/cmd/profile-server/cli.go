@@ -54,6 +54,8 @@ func RunQRCommand(args []string) {
 		return
 	}
 
+	log.Println("WARNING: Running without --server uses an ephemeral local token store; the generated URL will not be recognized by a running profile-server instance. Pass --server <url> or set PROFILE_SERVER_URL to use the server.")
+
 	hostname := os.Getenv("MAIL_HOSTNAME")
 	if hostname == "" {
 		hostname = "mail.example.com"

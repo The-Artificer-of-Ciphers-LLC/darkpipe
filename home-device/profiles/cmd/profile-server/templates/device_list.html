@@ -55,6 +55,7 @@
                         </td>
                         <td>
                             <form method="POST" action="/devices/revoke" onsubmit="return confirm('Revoke access for {{.DeviceName}}?');" style="display: inline;">
+                                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                                 <input type="hidden" name="device_id" value="{{.ID}}">
                                 <button type="submit" class="button-danger">Revoke <span class="visually-hidden">access for {{.DeviceName}}</span></button>
                             </form>

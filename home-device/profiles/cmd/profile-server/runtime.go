@@ -66,16 +66,37 @@ func runProfileRuntime() error {
 
 func loadProfileRuntimeConfig() profileRuntimeConfig {
 	mailServerType := getEnv("MAIL_SERVER_TYPE", "stalwart")
+	hostname := getEnv("MAIL_HOSTNAME", "mail.example.com")
+	publicBaseURL := normalizePublicBaseURL(os.Getenv("PUBLIC_BASE_URL"), os.Getenv("WEBMAIL_DOMAIN"))
+	calDAVURL := getEnv("CALDAV_URL", "")
+	cardDAVURL := getEnv("CARDDAV_URL", "")
+
+	if mailServerType == "stalwart" {
+		davBase := publicBaseURL
+		if davBase == "" && hostname != "" {
+			davBase = "https://" + hostname
+		}
+		if davBase != "" {
+			if calDAVURL == "" {
+				calDAVURL = davBase + "/dav/cal"
+			}
+			if cardDAVURL == "" {
+				cardDAVURL = davBase + "/dav/card"
+			}
+		}
+	}
+
 	return profileRuntimeConfig{
 		Server: ServerConfig{
-			Domain:      getEnv("MAIL_DOMAIN", "example.com"),
-			Hostname:    getEnv("MAIL_HOSTNAME", "mail.example.com"),
-			CalDAVURL:   getEnv("CALDAV_URL", ""),
-			CardDAVURL:  getEnv("CARDDAV_URL", ""),
-			CalDAVPort:  getEnvInt("CALDAV_PORT", 443),
-			CardDAVPort: getEnvInt("CARDDAV_PORT", 443),
-			AdminUser:   getEnv("ADMIN_USER", "admin"),
-			AdminPass:   getEnv("ADMIN_PASSWORD", ""),
+			Domain:        getEnv("MAIL_DOMAIN", "example.com"),
+			Hostname:      hostname,
+			PublicBaseURL: publicBaseURL,
+			CalDAVURL:     calDAVURL,
+			CardDAVURL:    cardDAVURL,
+			CalDAVPort:    getEnvInt("CALDAV_PORT", 443),
+			CardDAVPort:   getEnvInt("CARDDAV_PORT", 443),
+			AdminUser:     getEnv("ADMIN_USER", "admin"),
+			AdminPass:     getEnv("ADMIN_PASSWORD", ""),
 		},
 		Port:                  getEnv("PROFILE_SERVER_PORT", "8090"),
 		MailServerType:        mailServerType,
@@ -176,6 +197,7 @@ func registerProfileRoutes(
 ) {
 	mux.HandleFunc("/profile/download", handler.HandleProfileDownload)
 	mux.HandleFunc("/mail/config-v1.1.xml", handler.HandleAutoconfig)
+	mux.HandleFunc("/.well-known/autoconfig/mail/config-v1.1.xml", handler.HandleAutoconfig)
 	mux.HandleFunc("/autodiscover/autodiscover.xml", handler.HandleAutodiscover)
 	mux.HandleFunc("/health", handler.HandleHealth)
 	mux.HandleFunc("/health/live", health.LivenessHandler(healthChecker))
@@ -184,9 +206,9 @@ func registerProfileRoutes(
 	mux.HandleFunc("/qr/image", handler.HandleQRImage)
 
 	if statusTmpl != nil {
-		mux.HandleFunc("/status", status.HandleDashboard(aggregator, statusTmpl))
+		mux.HandleFunc("/status", handler.authMiddleware(status.HandleDashboard(aggregator, statusTmpl)))
 	}
-	mux.HandleFunc("/status/api", status.HandleStatusAPI(aggregator))
+	mux.HandleFunc("/status/api", handler.authMiddleware(status.HandleStatusAPI(aggregator)))
 
 	mux.HandleFunc("/devices", webUI.HandleDeviceList)
 	mux.HandleFunc("/devices/add", webUI.HandleAddDevice)
@@ -199,7 +221,7 @@ func loadStatusTemplate() *template.Template {
 		"mul": func(value int, multiplier float64) float64 {
 			return float64(value) * multiplier
 		},
-	}).ParseFiles("templates/status.html")
+	}).ParseFS(embedFS, "templates/status.html")
 	if err != nil {
 		log.Printf("WARNING: Could not load status template: %v (dashboard disabled)", err)
 		return nil
@@ -390,4 +412,19 @@ func getEnvInt(key string, defaultValue int) int {
 		}
 	}
 	return defaultValue
+}
+
+func normalizePublicBaseURL(publicBaseURL, webmailDomain string) string {
+	raw := strings.TrimSpace(publicBaseURL)
+	if raw == "" {
+		raw = strings.TrimSpace(webmailDomain)
+	}
+	if raw == "" {
+		return ""
+	}
+	raw = strings.TrimRight(raw, "/")
+	if !strings.Contains(raw, "://") {
+		return "https://" + raw
+	}
+	return raw
 }

@@ -382,6 +382,8 @@ services:
       - PROFILE_SERVER_PORT=8090
       - MAIL_DOMAIN=${MAIL_DOMAIN:-example.com}
       - MAIL_HOSTNAME=${MAIL_HOSTNAME:-mail.example.com}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
+      - WEBMAIL_DOMAIN=${WEBMAIL_DOMAIN:-}
       - MAIL_SERVER_TYPE=${MAIL_SERVER_TYPE:-stalwart}
       - MAIL_SERVER_HOST=${MAIL_SERVER_HOST:-stalwart}
       - CALDAV_URL=${CALDAV_URL:-}

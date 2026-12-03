@@ -5,42 +5,49 @@
 package autodiscover
 
 import (
-	"bytes"
+	"encoding/xml"
 	"fmt"
-	"text/template"
+	"net/mail"
+	"strings"
 )
 
-const autodiscoverTemplate = `<?xml version="1.0" encoding="utf-8"?>
-<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">
-  <Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a">
-    <Account>
-      <AccountType>email</AccountType>
-      <Action>settings</Action>
-      <Protocol>
-        <Type>IMAP</Type>
-        <Server>{{.MailHostname}}</Server>
-        <Port>993</Port>
-        <DomainRequired>off</DomainRequired>
-        <LoginName>{{.Email}}</LoginName>
-        <SPA>off</SPA>
-        <SSL>on</SSL>
-        <AuthRequired>on</AuthRequired>
-      </Protocol>
-      <Protocol>
-        <Type>SMTP</Type>
-        <Server>{{.MailHostname}}</Server>
-        <Port>587</Port>
-        <DomainRequired>off</DomainRequired>
-        <LoginName>{{.Email}}</LoginName>
-        <SPA>off</SPA>
-        <Encryption>TLS</Encryption>
-        <AuthRequired>on</AuthRequired>
-        <UsePOPAuth>on</UsePOPAuth>
-        <SMTPLast>off</SMTPLast>
-      </Protocol>
-    </Account>
-  </Response>
-</Autodiscover>`
+type autodiscoverRequest struct {
+	XMLName xml.Name `xml:"Autodiscover"`
+	Request struct {
+		EMailAddress string `xml:"EMailAddress"`
+	} `xml:"Request"`
+}
+
+type autodiscoverResponseDoc struct {
+	XMLName  xml.Name            `xml:"Autodiscover"`
+	Xmlns    string              `xml:"xmlns,attr"`
+	Response autodiscoverRespElt `xml:"Response"`
+}
+
+type autodiscoverRespElt struct {
+	Xmlns   string                  `xml:"xmlns,attr"`
+	Account autodiscoverAccountElt  `xml:"Account"`
+}
+
+type autodiscoverAccountElt struct {
+	AccountType string                    `xml:"AccountType"`
+	Action      string                    `xml:"Action"`
+	Protocols   []autodiscoverProtocolElt `xml:"Protocol"`
+}
+
+type autodiscoverProtocolElt struct {
+	Type           string `xml:"Type"`
+	Server         string `xml:"Server"`
+	Port           int    `xml:"Port"`
+	DomainRequired string `xml:"DomainRequired"`
+	LoginName      string `xml:"LoginName"`
+	SPA            string `xml:"SPA"`
+	SSL            string `xml:"SSL,omitempty"`
+	Encryption     string `xml:"Encryption,omitempty"`
+	AuthRequired   string `xml:"AuthRequired"`
+	UsePOPAuth     string `xml:"UsePOPAuth,omitempty"`
+	SMTPLast       string `xml:"SMTPLast,omitempty"`
+}
 
 // AutodiscoverData contains the data for generating Outlook autodiscover XML.
 type AutodiscoverData struct {
@@ -48,24 +55,88 @@ type AutodiscoverData struct {
 	MailHostname string
 }
 
+// ValidateEmail checks that raw is a valid bare email address without XML or control characters.
+func ValidateEmail(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("email address is empty")
+	}
+	if strings.ContainsAny(trimmed, "<>&\"'\r\n\t") {
+		return "", fmt.Errorf("email address contains invalid characters")
+	}
+	addr, err := mail.ParseAddress(trimmed)
+	if err != nil || addr.Address != trimmed || !strings.Contains(addr.Address, "@") {
+		return "", fmt.Errorf("invalid email address")
+	}
+	return addr.Address, nil
+}
+
+// ExtractEmailFromRequest decodes an Outlook Autodiscover XML request and validates the email address.
+func ExtractEmailFromRequest(body []byte) (string, error) {
+	if len(strings.TrimSpace(string(body))) == 0 {
+		return "", nil
+	}
+	var req autodiscoverRequest
+	if err := xml.Unmarshal(body, &req); err != nil {
+		return "", fmt.Errorf("decode autodiscover request: %w", err)
+	}
+	if strings.TrimSpace(req.Request.EMailAddress) == "" {
+		return "", nil
+	}
+	return ValidateEmail(req.Request.EMailAddress)
+}
+
 // GenerateAutodiscover generates Microsoft Outlook autodiscover XML.
 // This should be served at:
 // - autodiscover.<domain>/autodiscover/autodiscover.xml
 func GenerateAutodiscover(email, mailHostname string) ([]byte, error) {
-	tmpl, err := template.New("autodiscover").Parse(autodiscoverTemplate)
+	if email != "" {
+		validEmail, err := ValidateEmail(email)
+		if err != nil {
+			return nil, err
+		}
+		email = validEmail
+	}
+
+	doc := autodiscoverResponseDoc{
+		Xmlns: "http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006",
+		Response: autodiscoverRespElt{
+			Xmlns: "http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a",
+			Account: autodiscoverAccountElt{
+				AccountType: "email",
+				Action:      "settings",
+				Protocols: []autodiscoverProtocolElt{
+					{
+						Type:           "IMAP",
+						Server:         mailHostname,
+						Port:           993,
+						DomainRequired: "off",
+						LoginName:      email,
+						SPA:            "off",
+						SSL:            "on",
+						AuthRequired:   "on",
+					},
+					{
+						Type:           "SMTP",
+						Server:         mailHostname,
+						Port:           587,
+						DomainRequired: "off",
+						LoginName:      email,
+						SPA:            "off",
+						Encryption:     "TLS",
+						AuthRequired:   "on",
+						UsePOPAuth:     "on",
+						SMTPLast:       "off",
+					},
+				},
+			},
+		},
+	}
+
+	out, err := xml.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("parse template: %w", err)
+		return nil, fmt.Errorf("marshal autodiscover xml: %w", err)
 	}
 
-	data := AutodiscoverData{
-		Email:        email,
-		MailHostname: mailHostname,
-	}
-
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return nil, fmt.Errorf("execute template: %w", err)
-	}
-
-	return buf.Bytes(), nil
+	return append([]byte("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"), out...), nil
 }
