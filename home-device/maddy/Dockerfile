@@ -3,7 +3,7 @@
 # Documentation: https://maddy.email/
 # Note: Maddy is currently beta - use with caution for production
 
-FROM foxcpp/maddy:0.8.2
+FROM foxcpp/maddy:0.9.8
 
 # Declare after FROM for use in LABEL instructions
 ARG VERSION=dev

@@ -188,7 +188,7 @@ The home device compose file uses profiles. Select exactly one mail server and o
 | Profile | Component |
 |---------|-----------|
 | `stalwart` | Stalwart 0.15.4 (IMAP4rev2/JMAP, built-in CalDAV/CardDAV) |
-| `maddy` | Maddy 0.8.2 (minimal Go binary) |
+| `maddy` | Maddy 0.9.8 (minimal Go binary) |
 | `postfix-dovecot` | Postfix + Dovecot (traditional) |
 | `roundcube` | Roundcube 1.6.13 |
 | `snappymail` | SnappyMail 2.38.2 |

@@ -52,6 +52,7 @@ jobs:
   build-prebuilt-home:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           - stack: default
