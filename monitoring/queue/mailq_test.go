@@ -6,6 +6,7 @@ package queue
 
 import (
 	"fmt"
+	"os/exec"
 	"testing"
 	"time"
 )
@@ -248,5 +249,36 @@ func TestQueueMessage_Recipients(t *testing.T) {
 
 	if msg.Recipients[1].DelayReason != "Greylisted" {
 		t.Errorf("expected delay_reason Greylisted, got %s", msg.Recipients[1].DelayReason)
+	}
+}
+
+func TestGetQueueStats_NonPostfixServer(t *testing.T) {
+	t.Setenv("MAIL_SERVER_TYPE", "stalwart")
+	stats, err := GetQueueStats()
+	if err != nil {
+		t.Fatalf("unexpected error for stalwart: %v", err)
+	}
+	if stats.Depth != 0 || stats.Stuck != 0 {
+		t.Errorf("expected empty stats, got depth=%d stuck=%d", stats.Depth, stats.Stuck)
+	}
+	if stats.Note == "" {
+		t.Error("expected informational note for non-Postfix server")
+	}
+}
+
+func TestGetQueueStats_MissingPostqueueBinary(t *testing.T) {
+	executor := &MockPostqueueExecutor{
+		Output: nil,
+		Err:    exec.ErrNotFound,
+	}
+	stats, err := GetQueueStatsWithExecutor(executor)
+	if err != nil {
+		t.Fatalf("unexpected error for missing postqueue: %v", err)
+	}
+	if stats.Depth != 0 || stats.Stuck != 0 {
+		t.Errorf("expected empty stats, got depth=%d stuck=%d", stats.Depth, stats.Stuck)
+	}
+	if stats.Note == "" {
+		t.Error("expected informational note when postqueue binary is missing")
 	}
 }

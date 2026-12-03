@@ -16,15 +16,15 @@ import (
 
 // CertInfo contains information about a certificate and its lifecycle status.
 type CertInfo struct {
-	Path          string        // Path to certificate file
-	Subject       string        // Certificate subject (CN)
-	NotBefore     time.Time     // Certificate valid from
-	NotAfter      time.Time     // Certificate valid until
-	DaysLeft      int           // Days until expiry
-	Lifetime      time.Duration // Total certificate lifetime
-	ShouldRenew   bool          // True if cert should be renewed (2/3 of lifetime elapsed)
-	ShouldWarn    bool          // True if warn alert should fire
-	ShouldCritical bool         // True if critical alert should fire
+	Path           string        `json:"path"`            // Path to certificate file
+	Subject        string        `json:"subject"`         // Certificate subject (CN)
+	NotBefore      time.Time     `json:"not_before"`      // Certificate valid from
+	NotAfter       time.Time     `json:"not_after"`       // Certificate valid until
+	DaysLeft       int           `json:"days_left"`       // Days until expiry
+	Lifetime       time.Duration `json:"lifetime"`        // Total certificate lifetime
+	ShouldRenew    bool          `json:"should_renew"`    // True if cert should be renewed (2/3 of lifetime elapsed)
+	ShouldWarn     bool          `json:"should_warn"`     // True if warn alert should fire
+	ShouldCritical bool          `json:"should_critical"` // True if critical alert should fire
 }
 
 // CertWatcher monitors certificates for expiry and renewal timing.

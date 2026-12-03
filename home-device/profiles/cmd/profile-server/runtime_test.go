@@ -4,12 +4,18 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/darkpipe/darkpipe/monitoring/delivery"
 	"github.com/darkpipe/darkpipe/profiles/pkg/apppassword"
 )
 
@@ -24,10 +30,15 @@ func TestLoadProfileRuntimeConfig(t *testing.T) {
 	t.Setenv("ADMIN_PASSWORD", "secret")
 	t.Setenv("PROFILE_SERVER_PORT", "9090")
 	t.Setenv("MAIL_SERVER_TYPE", "maddy")
+	t.Setenv("MAIL_SERVER_HOST", "mail-maddy")
 	t.Setenv("APP_PASSWORD_STORE_PATH", "/tmp/app-passwords.json")
 	t.Setenv("MONITOR_CERT_PATHS", "/certs/mail.pem,/certs/relay.pem")
 	t.Setenv("MONITOR_HEALTHCHECK_URL", "https://hc.example.com/ping")
 	t.Setenv("MONITOR_LOG_PATH", "/logs/mail.log")
+	t.Setenv("MONITOR_ALERT_EMAIL", "alerts@example.com")
+	t.Setenv("MONITOR_WEBHOOK_URL", "https://hooks.example.com/alert")
+	t.Setenv("MONITOR_CLI_ALERT_PATH", "/tmp/cli-alerts.json")
+	t.Setenv("WG_DEVICE_NAME", "wg0")
 
 	cfg := loadProfileRuntimeConfig()
 
@@ -46,6 +57,9 @@ func TestLoadProfileRuntimeConfig(t *testing.T) {
 	if cfg.MailServerType != "maddy" {
 		t.Fatalf("MailServerType = %q, want maddy", cfg.MailServerType)
 	}
+	if cfg.MailServerHost != "mail-maddy" {
+		t.Fatalf("MailServerHost = %q, want mail-maddy", cfg.MailServerHost)
+	}
 	wantCerts := []string{"/certs/mail.pem", "/certs/relay.pem"}
 	if !reflect.DeepEqual(cfg.MonitorCertPaths, wantCerts) {
 		t.Fatalf("MonitorCertPaths = %v, want %v", cfg.MonitorCertPaths, wantCerts)
@@ -55,6 +69,18 @@ func TestLoadProfileRuntimeConfig(t *testing.T) {
 	}
 	if cfg.MonitorLogPath != "/logs/mail.log" {
 		t.Fatalf("MonitorLogPath = %q, want /logs/mail.log", cfg.MonitorLogPath)
+	}
+	if cfg.MonitorAlertEmail != "alerts@example.com" {
+		t.Fatalf("MonitorAlertEmail = %q, want alerts@example.com", cfg.MonitorAlertEmail)
+	}
+	if cfg.MonitorWebhookURL != "https://hooks.example.com/alert" {
+		t.Fatalf("MonitorWebhookURL = %q, want https://hooks.example.com/alert", cfg.MonitorWebhookURL)
+	}
+	if cfg.MonitorCLIAlertPath != "/tmp/cli-alerts.json" {
+		t.Fatalf("MonitorCLIAlertPath = %q, want /tmp/cli-alerts.json", cfg.MonitorCLIAlertPath)
+	}
+	if !cfg.MonitorTunnel {
+		t.Fatal("MonitorTunnel = false, want true when WG_DEVICE_NAME is set")
 	}
 }
 
@@ -159,5 +185,80 @@ func assertStorePath(t *testing.T, store apppassword.Store, wantPath string) {
 		if s.FilePath != wantPath {
 			t.Fatalf("MaddyStore.FilePath = %q, want %q", s.FilePath, wantPath)
 		}
+	}
+}
+
+func TestAlertWiringAndTunnelCheck(t *testing.T) {
+	t.Setenv("MAIL_SERVER_TYPE", "stalwart")
+	alertPath := filepath.Join(t.TempDir(), "cli-alerts.json")
+
+	cfg := testRuntimeConfig(t, "stalwart")
+	cfg.MonitorCLIAlertPath = alertPath
+	cfg.MonitorTunnel = true
+
+	rt, err := newProfileRuntime(cfg)
+	if err != nil {
+		t.Fatalf("newProfileRuntime failed: %v", err)
+	}
+	if rt.notifier == nil {
+		t.Fatal("expected notifier to be initialized when MonitorCLIAlertPath is set")
+	}
+
+	// Readiness should include tunnel check when MonitorTunnel is true.
+	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
+	w := httptest.NewRecorder()
+	rt.server.Handler.ServeHTTP(w, req)
+
+	var ready struct {
+		Checks []struct {
+			Name string `json:"name"`
+		} `json:"checks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ready); err != nil {
+		t.Fatalf("unmarshal /health/ready failed: %v", err)
+	}
+	foundTunnel := false
+	for _, c := range ready.Checks {
+		if c.Name == "tunnel" {
+			foundTunnel = true
+			break
+		}
+	}
+	if !foundTunnel {
+		t.Fatalf("expected tunnel check in /health/ready, got %+v", ready.Checks)
+	}
+
+	// Trigger a delivery failure alert and verify it is written to cli-alerts.json.
+	rt.deliveryTracker.Record(&delivery.LogEntry{Status: "bounced"})
+	rt.deliveryTracker.Record(&delivery.LogEntry{Status: "bounced"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		rt.runAlertLoop(ctx, 10*time.Millisecond)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(alertPath); err == nil && strings.Contains(string(data), "delivery_failure") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runAlertLoop did not exit cleanly on ctx.Done()")
+	}
+
+	data, err := os.ReadFile(alertPath)
+	if err != nil {
+		t.Fatalf("expected alert file at %s: %v", alertPath, err)
+	}
+	if !strings.Contains(string(data), "delivery_failure") {
+		t.Fatalf("expected delivery_failure alert in %s, got %q", alertPath, string(data))
 	}
 }

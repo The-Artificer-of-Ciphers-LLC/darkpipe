@@ -7,6 +7,7 @@ package health
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -256,5 +257,47 @@ func TestCheckResult_MarshalJSON(t *testing.T) {
 
 	if durationMs != 150 {
 		t.Errorf("expected duration_ms=150, got %v", durationMs)
+	}
+}
+
+func TestConfigurableMailProbes(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen failed: %v", err)
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+		}
+	}()
+
+	addr := ln.Addr().String()
+	ctx := context.Background()
+
+	smtpRes := CheckPostfixAddr(ctx, addr)
+	if smtpRes.Status != "ok" {
+		t.Errorf("CheckPostfixAddr(%s) status = %q (%s), want ok", addr, smtpRes.Status, smtpRes.Message)
+	}
+
+	imapRes := CheckIMAPAddr(ctx, addr)
+	if imapRes.Status != "ok" {
+		t.Errorf("CheckIMAPAddr(%s) status = %q (%s), want ok", addr, imapRes.Status, imapRes.Message)
+	}
+
+	t.Setenv("MAIL_SERVER_HOST", "stalwart")
+	if got := resolveMailAddr("", "25"); got != "stalwart:25" {
+		t.Errorf("resolveMailAddr(\"\", \"25\") = %q, want stalwart:25", got)
+	}
+	if got := resolveMailAddr("maddy", "993"); got != "maddy:993" {
+		t.Errorf("resolveMailAddr(\"maddy\", \"993\") = %q, want maddy:993", got)
+	}
+	if got := resolveMailAddr("127.0.0.1:2525", "25"); got != "127.0.0.1:2525" {
+		t.Errorf("resolveMailAddr(\"127.0.0.1:2525\", \"25\") = %q, want 127.0.0.1:2525", got)
 	}
 }

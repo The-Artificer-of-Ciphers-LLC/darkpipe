@@ -17,6 +17,7 @@ type QueueStats struct {
 	Stuck          int           `json:"stuck"`           // Messages older than threshold
 	OldestMessage  time.Time     `json:"oldest_message"`  // Timestamp of oldest message
 	Timestamp      time.Time     `json:"timestamp"`       // When stats were collected
+	Note           string        `json:"note,omitempty"`  // Informational note (e.g. non-Postfix server)
 	StuckThreshold time.Duration `json:"-"`               // Threshold for stuck detection (not serialized)
 }
 

@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"os"
@@ -403,5 +404,50 @@ func TestCertWatcher_RotationDays_30_60_90(t *testing.T) {
 	}
 	if info90.ShouldRenew {
 		t.Error("expected ShouldRenew=false for 90-day rotation at day 35")
+	}
+}
+
+func TestCertInfo_JSONTags(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	info := CertInfo{
+		Path:           "/etc/ssl/mail/cert.pem",
+		Subject:        "mail.example.com",
+		NotBefore:      now.Add(-24 * time.Hour),
+		NotAfter:       now.Add(10 * 24 * time.Hour),
+		DaysLeft:       10,
+		Lifetime:       11 * 24 * time.Hour,
+		ShouldRenew:    true,
+		ShouldWarn:     true,
+		ShouldCritical: false,
+	}
+
+	data, err := json.Marshal(info)
+	if err != nil {
+		t.Fatalf("json.Marshal(CertInfo) failed: %v", err)
+	}
+
+	var decoded map[string]any
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+
+	expectedKeys := []string{
+		"path",
+		"subject",
+		"not_before",
+		"not_after",
+		"days_left",
+		"lifetime",
+		"should_renew",
+		"should_warn",
+		"should_critical",
+	}
+	for _, key := range expectedKeys {
+		if _, ok := decoded[key]; !ok {
+			t.Errorf("expected snake_case JSON key %q in %s", key, string(data))
+		}
+	}
+	if daysLeft, ok := decoded["days_left"].(float64); !ok || int(daysLeft) != 10 {
+		t.Errorf("days_left = %v, want 10", decoded["days_left"])
 	}
 }
