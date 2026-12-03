@@ -279,6 +279,59 @@ else
     fail_test "Static CSS not accessible"
 fi
 
+if [ -n "${ADMIN_USER}" ] && [ -n "${ADMIN_PASSWORD}" ]; then
+    DEVICE_NAME="integration-test-device-$$"
+    ADD_RESPONSE=$(mktemp)
+    LIST_RESPONSE=$(mktemp)
+    TEMP_FILES="$TEMP_FILES $ADD_RESPONSE $LIST_RESPONSE"
+
+    run_test "PROF-05.4: Create app password via /devices/add"
+    if curl -sf -u "${ADMIN_USER}:${ADMIN_PASSWORD}" \
+        -X POST "${PROFILE_SERVER_URL}/devices/add" \
+        -d "device_name=${DEVICE_NAME}&platform=imap" \
+        -o "$ADD_RESPONSE" 2>/dev/null && grep -q "${DEVICE_NAME}" "$ADD_RESPONSE"; then
+        pass_test
+    else
+        fail_test "Failed to create app password via /devices/add"
+    fi
+
+    run_test "PROF-05.5: List app password via /devices"
+    if curl -sf -u "${ADMIN_USER}:${ADMIN_PASSWORD}" \
+        "${PROFILE_SERVER_URL}/devices" \
+        -o "$LIST_RESPONSE" 2>/dev/null && grep -q "${DEVICE_NAME}" "$LIST_RESPONSE"; then
+        pass_test
+    else
+        fail_test "Created device not listed at /devices"
+    fi
+
+    run_test "PROF-05.6: Revoke app password via /devices/revoke"
+    DEVICE_ID=$(awk -v name="$DEVICE_NAME" '
+        index($0, name) { found=1 }
+        found && /name="id" value="/ {
+            sub(/.*name="id" value="/, "")
+            sub(/".*/, "")
+            print
+            exit
+        }
+    ' "$LIST_RESPONSE")
+
+    if [ -n "$DEVICE_ID" ] && curl -sf -u "${ADMIN_USER}:${ADMIN_PASSWORD}" \
+        -X POST "${PROFILE_SERVER_URL}/devices/revoke" \
+        -d "id=${DEVICE_ID}" > /dev/null 2>&1; then
+        LIST_AFTER=$(mktemp)
+        TEMP_FILES="$TEMP_FILES $LIST_AFTER"
+        if curl -sf -u "${ADMIN_USER}:${ADMIN_PASSWORD}" \
+            "${PROFILE_SERVER_URL}/devices" \
+            -o "$LIST_AFTER" 2>/dev/null && ! grep -q "${DEVICE_NAME}" "$LIST_AFTER"; then
+            pass_test
+        else
+            fail_test "Device still listed after /devices/revoke"
+        fi
+    else
+        fail_test "Failed to revoke app password via /devices/revoke"
+    fi
+fi
+
 echo ""
 echo "=== Test Summary ==="
 echo ""
