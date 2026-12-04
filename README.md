@@ -10,7 +10,7 @@
 
 DarkPipe is a complete self-hosted email sovereignty stack. A minimal cloud relay handles internet-facing SMTP (receiving and sending), then passes messages over an encrypted tunnel to a mail server running on hardware you control at home. The relay keeps no mailbox of its own. You choose your mail server, webmail client, and groupware components through a modular build system. The system includes automated DNS authentication, encrypted offline queuing, device onboarding via QR codes and profiles, monitoring with a web dashboard, and migration tools for 7 popular providers.
 
-Your mailbox lives on your hardware, and mail is encrypted on its way between the relay and your home. The cloud relay holds mail only in an encrypted queue while your home device is offline. From the outside, it still works like normal email.
+Your mailbox lives on your hardware, and mail is encrypted on its way between the relay and your home. The cloud relay keeps no mailbox. By default it holds mail in an encrypted in-memory queue while your home device is offline, and you can turn that queue off. From the outside, it still works like normal email.
 
 ## Architecture
 
@@ -18,8 +18,8 @@ Your mailbox lives on your hardware, and mail is encrypted on its way between th
 Internet ──> Cloud Relay (VPS) ──[WireGuard/mTLS]──> Home Device (your hardware)
                   │                                           │
              Postfix MTA + relay daemon             Mail Server
-             (no mailbox; age-encrypted queue      (Stalwart/Maddy/Postfix+Dovecot)
-              only while home is offline)           Webmail (SnappyMail/Roundcube)
+             (no mailbox; encrypted queue,          (Stalwart/Maddy/Postfix+Dovecot)
+              optional, only while home offline)    Webmail (SnappyMail/Roundcube)
              Caddy (webmail, autodiscovery,         Calendar/Contacts (Radicale/Stalwart)
               dashboard — proxied into tunnel)      Rspamd (spam filter, DKIM signing)
              Certbot (Let's Encrypt)                Profile server (onboarding, dashboard)
@@ -29,9 +29,9 @@ Internet ──> Cloud Relay (VPS) ──[WireGuard/mTLS]──> Home Device (yo
 
 - **Inbound**: Internet → Cloud Relay → Encrypted Transport → Home Device → Mailbox
 - **Outbound**: Mail Client → Home Device → Encrypted Transport → Cloud Relay → Internet
-- **Offline**: Cloud Relay queues mail encrypted, drains when Home Device reconnects
+- **Offline**: Cloud Relay queues mail encrypted in memory and drains it when Home Device reconnects (on by default; set `RELAY_QUEUE_ENABLED=false` to bounce instead)
 
-**Key principle:** The cloud relay keeps no mailbox. It's a pass-through gateway that ensures deliverability while your storage remains on hardware you physically control. The only mail it holds is the encrypted offline queue, and only while your home device is unreachable. The relay does handle mail as it passes through, so a compromised VPS could read mail in transit and decrypt the queue, but not the mail stored at home. See [What happens if my VPS is compromised?](docs/faq.md#what-happens-if-my-vps-is-compromised)
+**Key principle:** The cloud relay keeps no mailbox. It's a pass-through gateway that ensures deliverability while your storage remains on hardware you physically control. The only mail it holds is the optional encrypted offline queue, kept in memory and only while your home device is unreachable. The queue is on by default; set `RELAY_QUEUE_ENABLED=false` and the relay holds no mail at all, bouncing it while your home device is offline. The relay does handle mail as it passes through, so a compromised VPS could read mail in transit and decrypt the queue, but not the mail stored at home. See [What happens if my VPS is compromised?](docs/faq.md#what-happens-if-my-vps-is-compromised)
 
 ## Features
 
@@ -68,7 +68,7 @@ Internet ──> Cloud Relay (VPS) ──[WireGuard/mTLS]──> Home Device (yo
 - Automated DKIM key rotation
 
 **Offline Queue**
-- Encrypted queue with `age` ML-KEM-768+X25519 hybrid encryption (`filippo.io/age`)
+- Optional encrypted in-memory queue with `age` ML-KEM-768+X25519 hybrid encryption (`filippo.io/age`), on by default (`RELAY_QUEUE_ENABLED`)
 - S3-compatible overflow storage (Storj, AWS S3, MinIO)
 - Configurable queue-or-bounce behavior
 - Automatic drain when home device reconnects

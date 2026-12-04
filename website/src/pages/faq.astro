@@ -7,7 +7,7 @@ const categories = [
     questions: [
       {
         q: 'What is DarkPipe?',
-        a: 'DarkPipe is a complete self-hosted email infrastructure that separates internet-facing mail services (running on a VPS) from persistent mail storage (running on hardware you control at home). Mail arrives at the cloud relay, is immediately forwarded over an encrypted tunnel to your home device, and is not kept on the cloud relay. The one exception is an encrypted queue that holds mail while your home device is offline.',
+        a: 'DarkPipe is a complete self-hosted email infrastructure that separates internet-facing mail services (running on a VPS) from persistent mail storage (running on hardware you control at home). Mail arrives at the cloud relay, is immediately forwarded over an encrypted tunnel to your home device, and is not kept on the cloud relay. The one exception is an optional encrypted queue, on by default, that holds mail in memory while your home device is offline. Turn it off and the relay holds no mail at all.',
       },
       {
         q: 'Why not just use Gmail / Outlook / ProtonMail?',
@@ -15,7 +15,7 @@ const categories = [
       },
       {
         q: 'How is this different from Mail-in-a-Box / Mailu / docker-mailserver?',
-        a: 'Those excellent projects run everything on a single VPS — meaning all your mail is stored on hardware you don\'t physically control. <strong>DarkPipe\'s key difference:</strong> Split architecture. The cloud relay is a pass-through gateway with no mailbox; it holds mail only in an encrypted queue while your home device is offline. Your mailbox lives only on your home device.',
+        a: 'Those excellent projects run everything on a single VPS — meaning all your mail is stored on hardware you don\'t physically control. <strong>DarkPipe\'s key difference:</strong> Split architecture. The cloud relay is a pass-through gateway with no mailbox; by default it holds mail in an encrypted in-memory queue while your home device is offline, and you can turn that queue off. Your mailbox lives only on your home device.',
       },
       {
         q: 'Will my emails go to spam?',
@@ -74,15 +74,15 @@ const categories = [
       },
       {
         q: 'Is DarkPipe quantum-safe? What is DarkPipe still waiting on?',
-        a: '<strong>DarkPipe protects all high-risk confidentiality layers today against Harvest-Now, Decrypt-Later (HNDL) attacks.</strong><br><br><strong>Protected today (Go 1.27.4 + PRs #95–#99):</strong><br>• <strong>Offline queue:</strong> <code>ML-KEM-768+X25519</code> hybrid <code>age</code> encryption on disk and in S3 overflow.<br>• <strong>Cloud ↔ Home mTLS:</strong> Strict TLS 1.3 with pure <code>ML-KEM-1024</code> (and ML-KEM hybrids) plus pure-Go <code>ML-DSA-87</code> or <code>step-ca</code> ECDSA P-384 internal PKI.<br>• <strong>Cloud ↔ Home WireGuard:</strong> Curve25519 + ChaCha20-Poly1305 + 256-bit <code>PresharedKey</code>.<br>• <strong>Public HTTPS &amp; Mail TLS:</strong> Caddy 2.10+ / Go 1.27.4+ <code>X25519MLKEM768</code> defaults and OpenSSL 3.5+ unpinned PQC curves with 256-bit AEAD prioritized.<br><br><strong>What DarkPipe is still waiting on:</strong><br>• <strong>Public ACME ML-DSA certificates:</strong> Let\'s Encrypt and public CAs do not yet issue ML-DSA X.509 certificates for public-facing HTTPS/SMTP.<br>• <strong>PQC DKIM signing:</strong> Outbound DKIM remains RSA-2048 until the IETF finalizes a post-quantum DKIM standard.<br>• <strong>Remote MTA adoption:</strong> Port 25 STARTTLS with external mail servers negotiates PQC only when the remote MTA supports it (TLS 1.2 fallback is kept for deliverability).<br>• <strong>Next-phase automation:</strong> Optional Rosenpass sidecar Compose automation for continuous ML-KEM-1024 WireGuard PSK rotation and <code>dns-setup</code> automation for MTA-STS, TLS-RPT, and DANE.',
+        a: '<strong>DarkPipe protects all high-risk confidentiality layers today against Harvest-Now, Decrypt-Later (HNDL) attacks.</strong><br><br><strong>Protected today (Go 1.27.4 + PRs #95–#99):</strong><br>• <strong>Offline queue:</strong> <code>ML-KEM-768+X25519</code> hybrid <code>age</code> encryption in memory and in optional S3 overflow.<br>• <strong>Cloud ↔ Home mTLS:</strong> Strict TLS 1.3 with pure <code>ML-KEM-1024</code> (and ML-KEM hybrids) plus pure-Go <code>ML-DSA-87</code> or <code>step-ca</code> ECDSA P-384 internal PKI.<br>• <strong>Cloud ↔ Home WireGuard:</strong> Curve25519 + ChaCha20-Poly1305 + 256-bit <code>PresharedKey</code>.<br>• <strong>Public HTTPS &amp; Mail TLS:</strong> Caddy 2.10+ / Go 1.27.4+ <code>X25519MLKEM768</code> defaults and OpenSSL 3.5+ unpinned PQC curves with 256-bit AEAD prioritized.<br><br><strong>What DarkPipe is still waiting on:</strong><br>• <strong>Public ACME ML-DSA certificates:</strong> Let\'s Encrypt and public CAs do not yet issue ML-DSA X.509 certificates for public-facing HTTPS/SMTP.<br>• <strong>PQC DKIM signing:</strong> Outbound DKIM remains RSA-2048 until the IETF finalizes a post-quantum DKIM standard.<br>• <strong>Remote MTA adoption:</strong> Port 25 STARTTLS with external mail servers negotiates PQC only when the remote MTA supports it (TLS 1.2 fallback is kept for deliverability).<br>• <strong>Next-phase automation:</strong> Optional Rosenpass sidecar Compose automation for continuous ML-KEM-1024 WireGuard PSK rotation and <code>dns-setup</code> automation for MTA-STS, TLS-RPT, and DANE.',
       },
       {
         q: 'What happens if my VPS is compromised?',
-        a: 'An attacker <strong>can</strong> read mail in transit and decrypt the offline queue. An attacker <strong>cannot</strong> access stored mail on your home device or read historical mail. Mitigations: harden VPS (firewall, auto-updates, SSH keys only), monitor logs, use PGP/S/MIME for high-risk scenarios.',
+        a: 'An attacker <strong>can</strong> read mail in transit and decrypt the offline queue, if it is turned on. An attacker <strong>cannot</strong> access stored mail on your home device or read historical mail. Mitigations: harden VPS (firewall, auto-updates, SSH keys only), monitor logs, use PGP/S/MIME for high-risk scenarios.',
       },
       {
         q: 'What happens if my home device is offline?',
-        a: 'Mail queues on the cloud relay encrypted with <code>ML-KEM-768+X25519</code> hybrid <code>age</code> encryption (<code>AGE-SECRET-KEY-PQ-1...</code>) with a configurable timeout (default 7 days). S3-compatible overflow is available for extended outages, and the queue auto-drains when your home device reconnects. Alternative: configure bounce-immediately behavior instead of queuing.',
+        a: 'By default, mail queues in memory on the cloud relay, encrypted with <code>ML-KEM-768+X25519</code> hybrid <code>age</code> encryption (<code>AGE-SECRET-KEY-PQ-1...</code>), with a configurable timeout (default 7 days). Optional S3-compatible overflow covers extended outages, and the queue auto-drains when your home device reconnects. The queue is optional: set <code>RELAY_QUEUE_ENABLED=false</code> and the relay holds no mail at all, bouncing it while your home device is offline.',
       },
     ],
   },
@@ -95,7 +95,7 @@ const categories = [
       },
       {
         q: 'How do I back up my mail?',
-        a: 'Back up the mail data directory on your home device. Cloud relay has no mail to back up (by design). Methods: Docker volume backup with tar, ZFS/Btrfs snapshots, or rsync to external drive. Recommended: daily or weekly automated backups.',
+        a: 'Back up the mail data directory on your home device. Cloud relay has no mailbox to back up (by design). Methods: Docker volume backup with tar, ZFS/Btrfs snapshots, or rsync to external drive. Recommended: daily or weekly automated backups.',
       },
       {
         q: 'How do I update DarkPipe?',

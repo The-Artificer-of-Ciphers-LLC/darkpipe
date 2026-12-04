@@ -28,7 +28,7 @@ const features = [
     items: [
       {
         title: 'Encrypted Transport',
-        description: 'Choose WireGuard (full encrypted tunnel with 256-bit PresharedKey, recommended) or strict TLS 1.3 mTLS with Go 1.27.4 post-quantum ML-KEM-1024 key exchange and ML-DSA-87 (or ECDSA P-384) authentication. The relay forwards mail and keeps no mailbox; it holds mail only in an encrypted queue while your home device is offline. It does handle mail in transit, so see the FAQ on what a compromised VPS can and cannot do.',
+        description: 'Choose WireGuard (full encrypted tunnel with 256-bit PresharedKey, recommended) or strict TLS 1.3 mTLS with Go 1.27.4 post-quantum ML-KEM-1024 key exchange and ML-DSA-87 (or ECDSA P-384) authentication. The relay forwards mail and keeps no mailbox; by default it holds mail in an optional encrypted in-memory queue while your home device is offline. It does handle mail in transit, so see the FAQ on what a compromised VPS can and cannot do.',
       },
       {
         title: 'TLS Everywhere',
@@ -45,11 +45,11 @@ const features = [
     items: [
       {
         title: 'Encrypted Offline Queuing',
-        description: 'Home device goes offline? Mail queues on the relay using ML-KEM-768+X25519 hybrid age encryption (AGE-SECRET-KEY-PQ-1...) with a configurable timeout (default 7 days). S3-compatible overflow to Storj, AWS S3, or MinIO when local queue exceeds threshold. Auto-drains on reconnect.',
+        description: 'Home device goes offline? By default, mail queues in memory on the relay using ML-KEM-768+X25519 hybrid age encryption (AGE-SECRET-KEY-PQ-1...) with a configurable timeout (default 7 days). Optional S3-compatible overflow to Storj, AWS S3, or MinIO when the in-memory queue is full. Auto-drains on reconnect.',
       },
       {
         title: 'Configurable Queue Behavior',
-        description: 'Choose queue-or-bounce: queue mail encrypted when home is unreachable, or bounce immediately. 200MB RAM limit, 10K message limit, rate-limited drain at 10 messages/tick to prevent thundering herd.',
+        description: 'The queue is optional (RELAY_QUEUE_ENABLED, on by default): queue mail encrypted when home is unreachable, or turn it off so the relay holds no mail and bounces immediately. 200MB RAM limit, 10K message limit, rate-limited drain at 10 messages/tick to prevent thundering herd.',
       },
       {
         title: 'Health Monitoring',
