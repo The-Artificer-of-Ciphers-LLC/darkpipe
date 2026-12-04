@@ -1,6 +1,6 @@
 # DarkPipe System Architecture
 
-This is an explanation of how DarkPipe is put together and *why*: the split between cloud relay and home device, what each component does, and how mail actually flows. For step-by-step instructions, see the [quick start](quickstart.md); for settings, see the [configuration reference](configuration.md).
+This is an explanation of how DarkPipe is put together and *why*: the split between cloud relay and home device, what each component does, and how mail actually flows. For step-by-step instructions, see the [Quick Start](../README.md#quick-start); for settings, see the [configuration reference](configuration.md).
 
 ## Why a Split Architecture
 

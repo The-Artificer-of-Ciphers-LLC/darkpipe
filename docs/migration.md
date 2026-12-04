@@ -439,7 +439,7 @@ The wizard prompts for the IMAP host, port, TLS setting, username, and password.
 
 After migration, update your mail clients (phone, desktop) to connect to DarkPipe:
 
-- See [Step 7 of the quick start](quickstart.md#step-7-onboard-your-devices) for device onboarding
+- See [Onboarding Devices](quickstart.md#onboarding-devices) for device onboarding
 - Use profile server for easy configuration
 
 ### Keep Source Provider (Optional)

@@ -208,7 +208,7 @@ docker compose --profile maddy --profile snappymail --profile radicale up -d  # 
 
 ### WireGuard
 
-Config files live at `/etc/wireguard/wg0.conf` on each machine (installed by the setup scripts — see [quick start](quickstart.md#step-2-set-up-the-encrypted-transport)). Cloud: `10.8.0.1/24`, `ListenPort 51820`. Home: `10.8.0.2/24`, `PersistentKeepalive 25`. Set a shared 256-bit `PresharedKey` (generated via `wg genpsk`) under `[Peer]` on both hosts; `cloud-setup.sh` and `home-setup.sh` warn if `PresharedKey` is omitted.
+Config files live at `/etc/wireguard/wg0.conf` on each machine (installed by the setup scripts — see [Quick Start step 2](../README.md#2-build-the-encrypted-tunnel)). Cloud: `10.8.0.1/24`, `ListenPort 51820`. Home: `10.8.0.2/24`, `PersistentKeepalive 25`. Set a shared 256-bit `PresharedKey` (generated via `wg genpsk`) under `[Peer]` on both hosts; `cloud-setup.sh` and `home-setup.sh` warn if `PresharedKey` is omitted.
 
 ```bash
 sudo wg-quick up wg0      # start

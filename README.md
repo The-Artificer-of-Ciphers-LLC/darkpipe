@@ -108,50 +108,233 @@ Internet ──> Cloud Relay (VPS) ──[WireGuard/mTLS]──> Home Device (yo
 
 ## Quick Start
 
-Get from zero to running email in three steps:
+This is the one recommended path from nothing to sending and receiving real email: a cloud relay on a VPS, an encrypted WireGuard tunnel, and the default stack (Stalwart + SnappyMail) on a home device. Every choice below is a default. [Deployment options and details](docs/quickstart.md) covers everything this path leaves out (other mail servers, mTLS, Podman, manual DNS, monitoring) and has the [troubleshooting](docs/quickstart.md#troubleshooting) steps.
 
-### 1. Provision a VPS with Port 25 Access
+Replace `example.com` with your domain throughout.
 
-Port 25 (SMTP) is required for sending and receiving email. Many cloud providers block it.
+### What you need
 
-**Recommended providers:** Hetzner, Vultr, OVH, Linode
+- **A domain name** you control, with the ability to add DNS records. A Cloudflare or Route53 account lets the DNS tool publish records for you; any other provider works with manual entry.
+- **A VPS that can use port 25.** 1 vCPU, 1 GB RAM and 20 GB SSD is enough. Many providers block port 25 on new accounts until you ask, so check yours and request it before you start. See [VPS providers](docs/vps-providers.md).
+- **A home device** that runs containers: a Raspberry Pi 4 (4 GB) or any x64/arm64 Linux host with Docker 24+. [Platform guides](deploy/platform-guides/) cover NAS, Proxmox and macOS.
+- **About an hour** of setup, then 4–6 weeks of gradual IP warmup before receiving providers fully trust your outbound mail.
 
-**See full provider compatibility matrix:** [docs/vps-providers.md](docs/vps-providers.md)
+### 1. Prepare the VPS
 
-**Minimum VPS specs:** 1 vCPU, 1GB RAM, 20GB SSD ($3-6/month)
-
-### 2. Download and Run Setup Wizard
-
-```bash
-# Download setup tool (replace <OS> and <ARCH> with your platform)
-curl -LO https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/releases/latest/download/darkpipe-setup-<OS>-<ARCH>
-
-# Make executable and run the interactive wizard
-chmod +x darkpipe-setup-<OS>-<ARCH>
-./darkpipe-setup-<OS>-<ARCH> setup
-```
-
-The wizard collects your domain, relay hostname, admin email, mail server, webmail, and transport choices (with live validation), then generates in the current directory: a single `docker-compose.yml` with your selected services, `.darkpipe.yml`, `secrets/admin_password.txt` (a generated 24-character admin password — note it down), and `secrets/dkim_private_key.pem` (a placeholder for the key generated in the DNS step).
-
-### 3. Configure DNS
+On the VPS, set the hostname, install Docker, and check that port 25 is open:
 
 ```bash
-# Download DNS setup tool
-curl -LO https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/releases/latest/download/dns-setup-<OS>-<ARCH>
-
-# Make executable
-chmod +x dns-setup-<OS>-<ARCH>
-
-# Run DNS setup (dry-run by default)
-./dns-setup-<OS>-<ARCH> --domain yourdomain.com --relay-hostname relay.yourdomain.com --relay-ip YOUR_VPS_IP
-
-# Review changes, then apply
-./dns-setup-<OS>-<ARCH> --domain yourdomain.com --relay-hostname relay.yourdomain.com --relay-ip YOUR_VPS_IP --apply
+hostnamectl set-hostname relay.example.com
+apt update && apt upgrade -y
+curl -fsSL https://get.docker.com | sh
+apt install -y telnet
+telnet gmail-smtp-in.l.google.com 25
 ```
 
-**Next steps:** Deploy containers, test email sending/receiving, onboard devices
+You should see a `220 ... ESMTP` greeting (type `QUIT` to exit). A timeout means port 25 is blocked; ask your provider to open it.
 
-**Full setup guide:** [docs/quickstart.md](docs/quickstart.md)
+In your provider's control panel, set the **reverse DNS (PTR)** for the VPS IP to `relay.example.com`. Receiving servers check it.
+
+Then clone the repository on **both** the VPS and the home device:
+
+```bash
+git clone https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe.git
+cd darkpipe
+```
+
+### 2. Build the encrypted tunnel
+
+WireGuard connects the two machines over `10.8.0.0/24` (VPS `10.8.0.1`, home `10.8.0.2`). On **both** machines, generate a key pair:
+
+```bash
+sudo apt install -y wireguard-tools
+PRIVATE_KEY=$(wg genkey)
+echo "Private key: $PRIVATE_KEY"
+echo "Public key:  $(echo "$PRIVATE_KEY" | wg pubkey)"
+```
+
+On the **VPS only**, generate a pre-shared key, which both machines use. It protects tunnel traffic against future quantum decryption ([post-quantum security](docs/post-quantum-security.md)):
+
+```bash
+PSK=$(wg genpsk)
+echo "PresharedKey: $PSK"
+```
+
+On the **VPS**, create `/etc/wireguard/wg0.conf`:
+
+```ini
+[Interface]
+Address = 10.8.0.1/24
+PrivateKey = <cloud-private-key>
+ListenPort = 51820
+
+[Peer]
+PublicKey = <home-public-key>
+PresharedKey = <preshared-key>
+AllowedIPs = 10.8.0.2/32
+```
+
+On the **home device**, create `/etc/wireguard/wg0.conf`:
+
+```ini
+[Interface]
+Address = 10.8.0.2/24
+PrivateKey = <home-private-key>
+
+[Peer]
+PublicKey = <cloud-public-key>
+PresharedKey = <preshared-key>
+Endpoint = <VPS-public-IP>:51820
+AllowedIPs = 10.8.0.1/32
+PersistentKeepalive = 25
+```
+
+Install and start the tunnel with the repo's helper scripts, from the repo clone on each machine:
+
+```bash
+# On the VPS
+sudo ./deploy/wireguard/cloud-setup.sh /etc/wireguard/wg0.conf
+
+# On the home device
+sudo ./deploy/wireguard/home-setup.sh /etc/wireguard/wg0.conf
+```
+
+Check the tunnel in both directions before going on: `ping -c 3 10.8.0.2` from the VPS and `ping -c 3 10.8.0.1` from the home device.
+
+### 3. Configure both halves
+
+Each half ships a documented `.env.example`. Copy it on each machine:
+
+```bash
+# On the VPS
+cd darkpipe/cloud-relay && cp .env.example .env
+
+# On the home device
+cd darkpipe/home-device && cp .env.example .env
+```
+
+In **`cloud-relay/.env`**, set:
+
+```bash
+RELAY_HOSTNAME=relay.example.com     # must match your PTR record
+RELAY_DOMAIN=example.com
+RELAY_HOME_ADDR=10.8.0.2:25          # home device on the tunnel
+HOME_DEVICE_IP=10.8.0.2
+ADMIN_USER=admin                     # Basic Auth user for the dashboard
+ADMIN_PASSWORD_HASH=<bcrypt-hash>    # generate with: docker run --rm caddy:2-alpine caddy hash-password
+CERTBOT_EMAIL=admin@example.com      # for Let's Encrypt
+```
+
+In **`home-device/.env`**, set:
+
+```bash
+MAIL_DOMAIN=example.com
+MAIL_HOSTNAME=<home device LAN address>   # what your mail clients connect to (see below)
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=<a-strong-password>        # you'll use this for webmail
+DKIM_SELECTOR=darkpipe-2026q4             # confirm in step 4
+```
+
+Mail clients connect to `MAIL_HOSTNAME` directly; the relay never proxies mail ports. For clients on your home network, use the home device's LAN address (for example `192.168.1.50`). For access from outside, use a public name for the home device with ports 993 and 587 forwarded. Webmail, the dashboard and device onboarding use `mail.example.com`, which points at the relay.
+
+Add this A record to your DNS now:
+
+- `mail.example.com` → **your VPS IP** (the same IP as `relay.example.com`)
+
+### 4. Publish DNS records
+
+On the home device (where the DKIM key will live), download the DNS tool for your platform (`linux-amd64` or `linux-arm64`):
+
+```bash
+curl -LO https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/releases/latest/download/dns-setup-linux-arm64
+chmod +x dns-setup-linux-arm64
+```
+
+Preview the records (a dry run; nothing changes):
+
+```bash
+./dns-setup-linux-arm64 \
+  --domain example.com \
+  --relay-hostname relay.example.com \
+  --relay-ip <VPS-public-IP>
+```
+
+It lists MX, A, SPF, DKIM, DMARC, mail SRV and autoconfig/autodiscover records, writes them to `DNS-RECORDS.md`, and generates the DKIM key. Note the DKIM selector it prints (for example `darkpipe-2026q4`) and put it in `home-device/.env` as `DKIM_SELECTOR`.
+
+Apply the records. The tool detects your DNS provider from the domain's NS records: Cloudflare needs a token, Route53 needs standard AWS credentials, and any other provider means adding the printed records by hand.
+
+```bash
+export CLOUDFLARE_API_TOKEN=<your-token>     # Cloudflare only
+# or: export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...   # Route53 only
+./dns-setup-linux-arm64 \
+  --domain example.com \
+  --relay-hostname relay.example.com \
+  --relay-ip <VPS-public-IP> \
+  --apply
+```
+
+Install the DKIM key where Rspamd signs your outgoing mail. The file must be named `<domain>.<selector>.key`:
+
+```bash
+cd ~/darkpipe   # the repo clone on the home device
+mkdir -p home-device/spam-filter/rspamd/dkim-keys
+cp /etc/darkpipe/dkim/darkpipe-2026q4.private.pem home-device/spam-filter/rspamd/dkim-keys/example.com.darkpipe-2026q4.key
+```
+
+DNS takes 5–60 minutes to propagate. Then validate, and only go on once every check passes:
+
+```bash
+./dns-setup-linux-arm64 \
+  --domain example.com \
+  --relay-hostname relay.example.com \
+  --relay-ip <VPS-public-IP> \
+  --validate-only
+```
+
+### 5. Deploy the services
+
+**On the VPS**, start the relay first (it runs without TLS until a certificate appears), get the Let's Encrypt certificate with the certbot sidecar, then start Caddy:
+
+```bash
+cd darkpipe/cloud-relay
+docker compose up -d relay
+docker compose -f docker-compose.yml -f certbot/docker-compose.certbot.yml up -d certbot
+docker compose -f docker-compose.yml -f certbot/docker-compose.certbot.yml logs certbot | tail   # expect "Certificate obtained successfully"
+docker compose up -d caddy
+docker compose ps
+```
+
+You should see `darkpipe-relay` and `caddy` up and healthy. If certbot can't bind port 80, see the [port 80 note](docs/quickstart.md#lets-encrypt-and-port-80).
+
+**On the home device:**
+
+```bash
+cd darkpipe/home-device
+docker compose --profile stalwart --profile snappymail up -d
+docker compose ps
+```
+
+You should see five healthy containers: `stalwart`, `snappymail`, `rspamd`, `redis` and `profile-server`. There's no Caddy on the home device; the relay's Caddy is the front door.
+
+### 6. Send and receive your first email
+
+1. From an outside account, send a message to `admin@example.com`.
+2. Open webmail at `https://mail.example.com` and log in with `admin@example.com` and the `ADMIN_PASSWORD` from step 3. The message should be there.
+3. Reply from webmail and check that it arrives (look in spam first; a new IP has no reputation yet).
+4. Send a message to `check-auth@verifier.port25.com`. The reply should show SPF, DKIM and DMARC all passing.
+
+For the first 4–6 weeks, keep outbound volume low and send to people who reply; see [IP warmup](docs/quickstart.md#monitor-and-maintain).
+
+### 7. Put mail on your phone
+
+From a device on your home network, open the profile server at `http://<home-device-LAN-address>:8090/devices`:
+
+- **iPhone/Mac:** use *Add Device* and download the generated profile; one tap sets up IMAP, SMTP and calendar/contacts.
+- **Android:** generate a QR code and scan it with your mail app.
+
+The home mail server uses a self-signed certificate, so your device asks you to trust it once.
+
+**Next:** [Migrate existing mail](docs/migration.md) · [Deployment options and details](docs/quickstart.md) · [Configuration reference](docs/configuration.md)
 
 ## Stack Configurations
 
@@ -180,8 +363,8 @@ DarkPipe runs on any Docker-capable system. Platform-specific guides available:
 
 ## Documentation
 
-- **Learn** — [First Email tutorial](docs/tutorials/first-email.md): one safe path from zero to your first email, step by step
-- **How to** — [Quick Start](docs/quickstart.md): the full deployment, VPS to first email · [Harden post-quantum security](docs/how-to/harden-post-quantum-security.md): rotate queue keys, add WireGuard PSKs, and verify PQC TLS · [Migration guide](docs/migration.md): import mail from 7 providers · [Platform guides](deploy/platform-guides/): Raspberry Pi, NAS, Proxmox, macOS
+- **Learn** — [Quick Start](#quick-start): the one recommended path from zero to your first email, step by step
+- **How to** — [Deployment options and details](docs/quickstart.md): other stacks, mTLS, Podman, DNS, monitoring and troubleshooting · [Harden post-quantum security](docs/how-to/harden-post-quantum-security.md): rotate queue keys, add WireGuard PSKs, and verify PQC TLS · [Migration guide](docs/migration.md): import mail from 7 providers · [Platform guides](deploy/platform-guides/): Raspberry Pi, NAS, Proxmox, macOS
 - **Reference** — [Configuration](docs/configuration.md): every variable and profile · [Cryptography](docs/reference/cryptography.md): algorithms, key formats, and TLS/PKI specs · [CLI reference](docs/reference/cli.md): `dns-setup` and `darkpipe-setup` · [VPS providers](docs/vps-providers.md): port 25 compatibility
 - **Understand** — [Architecture](docs/architecture.md): the split design and why · [Security model](docs/security.md): threat model and encryption · [Post-quantum security](docs/post-quantum-security.md): PQC posture, HNDL threat model, and roadmap
 - [FAQ](docs/faq.md): common questions and troubleshooting · [Contributing](docs/contributing.md): development setup and conventions
