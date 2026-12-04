@@ -153,7 +153,7 @@ func (c *CalDAVSync) SyncCalendar(ctx context.Context, sourcePath, destPath stri
 
 		// PUT event to destination
 		eventPath := fmt.Sprintf("%s/%s.ics", destPath, uid)
-		_, err = c.Dest.PutCalendarObject(ctx, eventPath, obj.Data)
+		_, err = c.Dest.PutCalendarObject(ctx, eventPath, obj.Data, nil)
 		if err != nil {
 			log.Printf("Warning: failed to put event %s: %v", uid, err)
 			result.Errors++
