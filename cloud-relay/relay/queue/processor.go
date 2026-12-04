@@ -8,24 +8,19 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"log"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
 )
 
-// Forwarder defines the interface for forwarding mail.
-// This mirrors the interface in cloud-relay/relay/forward/forwarder.go
-type Forwarder interface {
-	Forward(ctx context.Context, from string, to []string, data io.Reader) error
-	Close() error
-}
+// DeliverFunc delivers a single dequeued message.
+type DeliverFunc func(ctx context.Context, from string, to []string, body []byte) error
 
 // StartProcessor starts a background goroutine that drains the queue
-// by attempting to deliver messages via the transport.
+// by attempting to deliver messages via deliver.
 // It ticks at the specified interval and processes up to 10 messages per tick.
-func (q *MessageQueue) StartProcessor(ctx context.Context, transport Forwarder, interval time.Duration) {
+func (q *MessageQueue) StartProcessor(ctx context.Context, deliver DeliverFunc, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -38,14 +33,14 @@ func (q *MessageQueue) StartProcessor(ctx context.Context, transport Forwarder, 
 			return
 		case <-ticker.C:
 			// Purge expired messages first
-			purged := q.PurgeExpired()
+			purged := q.PurgeExpired(ctx)
 			if purged > 0 {
 				log.Printf("Purged %d expired messages from queue", purged)
 			}
 
 			// Process queue if not empty
 			if q.Len() > 0 {
-				q.processQueue(ctx, transport)
+				q.processQueue(ctx, deliver)
 			}
 		}
 	}
@@ -54,11 +49,11 @@ func (q *MessageQueue) StartProcessor(ctx context.Context, transport Forwarder, 
 // processQueue attempts to deliver queued messages in FIFO order.
 // Processes at most 10 messages per call to prevent thundering herd.
 // Stops on first transport failure (home device likely still offline).
-func (q *MessageQueue) processQueue(ctx context.Context, transport Forwarder) {
+func (q *MessageQueue) processQueue(ctx context.Context, deliver DeliverFunc) {
 	const maxBatchSize = 10
 
 	// Purge expired messages first (happens before getting batch)
-	purged := q.PurgeExpired()
+	purged := q.PurgeExpired(ctx)
 	if purged > 0 {
 		log.Printf("Purged %d expired messages from queue during batch processing", purged)
 	}
@@ -79,7 +74,7 @@ func (q *MessageQueue) processQueue(ctx context.Context, transport Forwarder) {
 
 	delivered := 0
 	for _, id := range batch {
-		if err := q.processSingle(ctx, transport, id); err != nil {
+		if err := q.processSingle(ctx, deliver, id); err != nil {
 			// Transport failure - stop processing (home device likely still offline)
 			log.Printf("Queue delivery failed for %s: %v (stopping batch)", id, err)
 			break
@@ -93,7 +88,7 @@ func (q *MessageQueue) processQueue(ctx context.Context, transport Forwarder) {
 }
 
 // processSingle decrypts and delivers a single queued message.
-func (q *MessageQueue) processSingle(ctx context.Context, transport Forwarder, id string) error {
+func (q *MessageQueue) processSingle(ctx context.Context, deliver DeliverFunc, id string) error {
 	// Check if message is in overflow (need to delete from S3 after delivery)
 	q.mu.RLock()
 	msg, exists := q.messages[id]
@@ -106,7 +101,7 @@ func (q *MessageQueue) processSingle(ctx context.Context, transport Forwarder, i
 	q.mu.RUnlock()
 
 	// Dequeue and decrypt
-	msg, plaintext, err := q.Dequeue(id)
+	msg, plaintext, err := q.Dequeue(ctx, id)
 	if err != nil {
 		if errors.Is(err, ErrCorruptedMessage) {
 			log.Printf("WARNING: Quarantined corrupted queued message %s: %v", id, err)
@@ -130,7 +125,7 @@ func (q *MessageQueue) processSingle(ctx context.Context, transport Forwarder, i
 	expBackoff.MaxElapsedTime = 10 * time.Second
 
 	retryFunc := func() error {
-		return transport.Forward(deliveryCtx, msg.From, msg.To, bytes.NewReader(plaintext))
+		return deliver(deliveryCtx, msg.From, msg.To, plaintext)
 	}
 
 	if err := backoff.Retry(retryFunc, backoff.WithContext(expBackoff, deliveryCtx)); err != nil {

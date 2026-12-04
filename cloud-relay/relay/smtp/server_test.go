@@ -9,13 +9,12 @@ import (
 	"time"
 
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/config"
-	"github.com/darkpipe/darkpipe/cloud-relay/relay/forward"
 )
 
 func TestNewBackend(t *testing.T) {
 	t.Parallel()
 
-	mockFwd := forward.NewMockForwarder()
+	mockFwd := &stubForwarder{}
 	backend := NewBackend(mockFwd, false)
 
 	if backend == nil {
@@ -30,7 +29,7 @@ func TestNewBackend(t *testing.T) {
 func TestBackend_NewSession(t *testing.T) {
 	t.Parallel()
 
-	mockFwd := forward.NewMockForwarder()
+	mockFwd := &stubForwarder{}
 	backend := NewBackend(mockFwd, false)
 
 	session, err := backend.NewSession(nil)
@@ -56,7 +55,7 @@ func TestBackend_NewSession(t *testing.T) {
 func TestNewServer(t *testing.T) {
 	t.Parallel()
 
-	mockFwd := forward.NewMockForwarder()
+	mockFwd := &stubForwarder{}
 	cfg := &config.Config{
 		ListenAddr:      "127.0.0.1:10025",
 		MaxMessageBytes: 10 * 1024 * 1024,
@@ -103,7 +102,7 @@ func TestNewServer(t *testing.T) {
 func TestNewServer_WithDifferentConfig(t *testing.T) {
 	t.Parallel()
 
-	mockFwd := forward.NewMockForwarder()
+	mockFwd := &stubForwarder{}
 	cfg := &config.Config{
 		ListenAddr:      "0.0.0.0:2525",
 		MaxMessageBytes: 50 * 1024 * 1024,

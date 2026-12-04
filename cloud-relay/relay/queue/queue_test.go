@@ -53,7 +53,7 @@ func TestEnqueueDequeue(t *testing.T) {
 	}
 
 	// Dequeue the message
-	msg, plaintext, err := q.Dequeue("<test123@example.com>")
+	msg, plaintext, err := q.Dequeue(ctx, "<test123@example.com>")
 	if err != nil {
 		t.Fatalf("Dequeue() error: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestPurgeExpired(t *testing.T) {
 	q.mu.Unlock()
 
 	// Purge expired messages
-	purged := q.PurgeExpired()
+	purged := q.PurgeExpired(ctx)
 	if purged != 1 {
 		t.Errorf("PurgeExpired() = %d, want 1", purged)
 	}
@@ -332,7 +332,7 @@ func TestQueueRAMTracking(t *testing.T) {
 	}
 	q.mu.RUnlock()
 
-	if _, _, err := q.Dequeue(firstID); err != nil {
+	if _, _, err := q.Dequeue(ctx, firstID); err != nil {
 		t.Fatalf("Dequeue() error: %v", err)
 	}
 
@@ -359,7 +359,7 @@ func TestDequeueNotFound(t *testing.T) {
 	defer q.Close()
 
 	// Try to dequeue non-existent message
-	_, _, err = q.Dequeue("<nonexistent@example.com>")
+	_, _, err = q.Dequeue(context.Background(), "<nonexistent@example.com>")
 	if err != ErrNotFound {
 		t.Errorf("Dequeue() error = %v, want ErrNotFound", err)
 	}
@@ -479,20 +479,20 @@ func TestSnapshot_CreatesMissingDir(t *testing.T) {
 
 func TestPurgeExpired_OverflowAndRAM(t *testing.T) {
 	tempDir := t.TempDir()
+	store := newMockObjectStore()
 	cfg := QueueConfig{
 		KeyPath:      filepath.Join(tempDir, "identity"),
 		MaxRAMBytes:  10 * 1024 * 1024,
 		MaxMessages:  100,
 		TTLHours:     1,
 		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
+		Overflow:     store,
 	}
 
 	q, err := NewMessageQueue(cfg)
 	if err != nil {
 		t.Fatalf("NewMessageQueue() error: %v", err)
 	}
-	store := newMockObjectStore()
-	q.setOverflowStore(store)
 
 	ctx := context.Background()
 	ramMsg := []byte("Message-ID: <ram-expired@example.com>\r\n\r\nRAM body")
@@ -524,7 +524,7 @@ func TestPurgeExpired_OverflowAndRAM(t *testing.T) {
 	}
 	q.mu.Unlock()
 
-	purged := q.PurgeExpired()
+	purged := q.PurgeExpired(ctx)
 	if purged != 2 {
 		t.Fatalf("PurgeExpired() = %d, want 2", purged)
 	}
@@ -564,7 +564,7 @@ func TestDequeue_CorruptedMessageRemoved(t *testing.T) {
 	q.messages["<bad@example.com>"].EncryptedData[0] ^= 0xFF
 	q.mu.Unlock()
 
-	_, _, err = q.Dequeue("<bad@example.com>")
+	_, _, err = q.Dequeue(ctx, "<bad@example.com>")
 	if !errors.Is(err, ErrCorruptedMessage) {
 		t.Fatalf("Dequeue(bad) error = %v, want ErrCorruptedMessage", err)
 	}
@@ -573,7 +573,7 @@ func TestDequeue_CorruptedMessageRemoved(t *testing.T) {
 	}
 
 	// Second message should still dequeue cleanly
-	msg, plaintext, err := q.Dequeue("<good@example.com>")
+	msg, plaintext, err := q.Dequeue(ctx, "<good@example.com>")
 	if err != nil {
 		t.Fatalf("Dequeue(good) error: %v", err)
 	}
@@ -589,20 +589,20 @@ func TestRestore_OverflowMessages(t *testing.T) {
 	tempDir := t.TempDir()
 	keyPath := filepath.Join(tempDir, "identity")
 	snapshotPath := filepath.Join(tempDir, "snapshot.json")
+	store := newMockObjectStore()
 	cfg := QueueConfig{
 		KeyPath:      keyPath,
 		MaxRAMBytes:  10 * 1024 * 1024,
 		MaxMessages:  100,
 		TTLHours:     24,
 		SnapshotPath: snapshotPath,
+		Overflow:     store,
 	}
 
 	q1, err := NewMessageQueue(cfg)
 	if err != nil {
 		t.Fatalf("NewMessageQueue(1) error: %v", err)
 	}
-	store := newMockObjectStore()
-	q1.setOverflowStore(store)
 
 	ctx := context.Background()
 	if err := q1.Enqueue(ctx, "a@example.com", []string{"b@example.com"}, bytes.NewReader([]byte("Message-ID: <ov@example.com>\r\n\r\nOverflowBody"))); err != nil {
@@ -634,7 +634,6 @@ func TestRestore_OverflowMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewMessageQueue(2) error: %v", err)
 	}
-	q2.setOverflowStore(store)
 	if err := q2.Restore(); err != nil {
 		t.Fatalf("q2.Restore() error: %v", err)
 	}
@@ -646,7 +645,7 @@ func TestRestore_OverflowMessages(t *testing.T) {
 		t.Errorf("q2.RAMUsage() = %d, want 0", q2.RAMUsage())
 	}
 
-	msg, plaintext, err := q2.Dequeue("<ov@example.com>")
+	msg, plaintext, err := q2.Dequeue(ctx, "<ov@example.com>")
 	if err != nil {
 		t.Fatalf("q2.Dequeue(<ov@example.com>) error: %v", err)
 	}

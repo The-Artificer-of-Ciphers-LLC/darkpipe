@@ -11,7 +11,7 @@ import (
 	"log"
 
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/forward"
-	"github.com/darkpipe/darkpipe/cloud-relay/relay/logutil"
+	"github.com/darkpipe/darkpipe/internal/privacy"
 	"github.com/emersion/go-smtp"
 )
 
@@ -28,7 +28,7 @@ func (s *Session) logFrom() string {
 	if s.debug {
 		return s.from
 	}
-	return logutil.RedactEmail(s.from)
+	return privacy.RedactEmail(s.from)
 }
 
 // logTo returns the recipient list for logging — redacted unless debug mode.
@@ -36,7 +36,7 @@ func (s *Session) logTo() []string {
 	if s.debug {
 		return s.to
 	}
-	return logutil.RedactEmails(s.to)
+	return privacy.RedactEmails(s.to)
 }
 
 // Mail is called when the client sends MAIL FROM.
@@ -52,7 +52,7 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 	if s.debug {
 		log.Printf("RCPT TO: %s", to)
 	} else {
-		log.Printf("RCPT TO: %s", logutil.RedactEmail(to))
+		log.Printf("RCPT TO: %s", privacy.RedactEmail(to))
 	}
 	return nil
 }
@@ -72,7 +72,12 @@ func (s *Session) Data(r io.Reader) error {
 
 	// Forward to home device via transport layer
 	ctx := context.Background()
-	if err := s.forwarder.Forward(ctx, s.from, s.to, buf); err != nil {
+	err := s.forwarder.Forward(ctx, forward.Message{
+		From: s.from,
+		To:   append([]string(nil), s.to...),
+		Body: buf.Bytes(),
+	})
+	if err != nil {
 		log.Printf("ERROR: forward failed: %v", err)
 		return &smtp.SMTPError{
 			Code:         554,
