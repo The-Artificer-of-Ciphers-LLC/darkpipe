@@ -82,24 +82,31 @@ jobs:
               exit 0
             fi
 
-            OPEN_PRS_JSON=$(gh pr list --repo "$REPO" --author "app/dependabot" --state open --limit 100 --json number,headRefName,autoMergeRequest,statusCheckRollup)
+            OPEN_PRS_JSON=$(gh pr list --repo "$REPO" --author "app/dependabot" --state open --limit 100 --json number,title,headRefName,autoMergeRequest,statusCheckRollup)
             QUEUED_GO_COUNT=$(echo "$OPEN_PRS_JSON" | python3 -c "
-          import sys, json
+          import json, re, sys
           prs = json.load(sys.stdin)
           count = 0
           for pr in prs:
-              if pr.get('autoMergeRequest') is None:
-                  continue
-              if not pr.get('headRefName', '').startswith('dependabot/go_modules/'):
+              head_ref = pr.get('headRefName') or ''
+              if not head_ref.startswith('dependabot/go_modules/'):
                   continue
               checks = pr.get('statusCheckRollup') or []
               ci_gate_failed = any(c.get('name') == 'CI Gate' and c.get('conclusion') == 'FAILURE' for c in checks)
-              if not ci_gate_failed:
+              if ci_gate_failed:
+                  continue
+              title = pr.get('title') or ''
+              eligible = pr.get('autoMergeRequest') is not None or '-minor-patch-' in head_ref
+              if not eligible:
+                  m = re.search(r'\bfrom\s+v?(\d+)(?:\.|\b).*?\bto\s+v?(\d+)(?:\.|\b)', title, re.IGNORECASE)
+                  if m and m.group(1) == m.group(2):
+                      eligible = True
+              if eligible:
                   count += 1
           print(count)
           ")
             if [ "$QUEUED_GO_COUNT" -gt 0 ]; then
-              echo "Deferring point release while ${QUEUED_GO_COUNT} queued Go Dependabot PR(s) finish auto-merging"
+              echo "Deferring point release while ${QUEUED_GO_COUNT} in-progress/queued minor/patch Go Dependabot PR(s) finish auto-merging"
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
