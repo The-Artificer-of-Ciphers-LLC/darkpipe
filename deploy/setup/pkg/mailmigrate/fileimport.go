@@ -132,7 +132,7 @@ func ImportVCF(ctx context.Context, filePath string, dest *carddav.Client, destP
 
 		// PUT contact to destination
 		contactPath := fmt.Sprintf("%s/%s.vcf", destPath, email)
-		_, err = dest.PutAddressObject(ctx, contactPath, cardToWrite)
+		_, err = dest.PutAddressObject(ctx, contactPath, cardToWrite, nil)
 		if err != nil {
 			log.Printf("Warning: failed to put contact %s: %v", email, err)
 			result.Errors++
@@ -239,7 +239,7 @@ func ImportICS(ctx context.Context, filePath string, dest *caldav.Client, destPa
 
 		// PUT to destination
 		eventPath := fmt.Sprintf("%s/%s.ics", destPath, uid)
-		_, err = dest.PutCalendarObject(ctx, eventPath, cal)
+		_, err = dest.PutCalendarObject(ctx, eventPath, cal, nil)
 		if err != nil {
 			log.Printf("Warning: failed to put event %s: %v", uid, err)
 			result.Errors++
