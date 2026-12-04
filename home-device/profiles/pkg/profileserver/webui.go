@@ -1,11 +1,11 @@
-// Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The Artificer of Ciphers, LLC
 
-package main
+package profileserver
 
 import (
 	"crypto/subtle"
-	"embed"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -14,24 +14,20 @@ import (
 
 	"github.com/darkpipe/darkpipe/profiles/pkg/apppassword"
 	"github.com/darkpipe/darkpipe/profiles/pkg/authpolicy"
-	"github.com/darkpipe/darkpipe/profiles/pkg/mobileconfig"
 	"github.com/darkpipe/darkpipe/profiles/pkg/onboarding"
 	"github.com/darkpipe/darkpipe/profiles/pkg/qrcode"
 )
 
-//go:embed templates/*.html static/*.css
-var embedFS embed.FS
-
-// WebUIHandler handles web UI requests for device management
+// WebUIHandler handles web UI requests for device management.
 type WebUIHandler struct {
 	AppPassStore apppassword.Store
-	TokenStore   qrcode.TokenStore
-	Config       ServerConfig
+	Onboarding   onboarding.Module
+	Auth         authpolicy.Module
+	Config       Config
 	templates    *template.Template
 }
 
-// NewWebUIHandler creates a new web UI handler
-func NewWebUIHandler(appPassStore apppassword.Store, tokenStore qrcode.TokenStore, config ServerConfig) *WebUIHandler {
+func parseWebUITemplates() (*template.Template, error) {
 	tmpl, err := template.ParseFS(
 		embedFS,
 		"templates/add_device.html",
@@ -39,18 +35,12 @@ func NewWebUIHandler(appPassStore apppassword.Store, tokenStore qrcode.TokenStor
 		"templates/device_list.html",
 	)
 	if err != nil {
-		log.Fatalf("Failed to parse templates: %v", err)
+		return nil, fmt.Errorf("parse web UI templates: %w", err)
 	}
-
-	return &WebUIHandler{
-		AppPassStore: appPassStore,
-		TokenStore:   tokenStore,
-		Config:       config,
-		templates:    tmpl,
-	}
+	return tmpl, nil
 }
 
-// Device represents a device (app password) in the UI
+// Device represents a device (app password) in the UI.
 type Device struct {
 	ID         string
 	Email      string
@@ -59,7 +49,7 @@ type Device struct {
 	LastUsedAt time.Time
 }
 
-// AddDeviceData holds data for the add device page
+// AddDeviceData holds data for the add device page.
 type AddDeviceData struct {
 	Email     string
 	Error     string
@@ -67,13 +57,13 @@ type AddDeviceData struct {
 	CSRFToken string
 }
 
-// AddDeviceResultData holds data for the add device result page
+// AddDeviceResultData holds data for the add device result page.
 type AddDeviceResultData struct {
 	Email         string
 	DeviceName    string
 	AppPassword   string
 	Platform      string
-	QRCodeData    string // base64-encoded PNG
+	QRCodeData    string
 	ProfileURL    string
 	Title         string
 	Summary       string
@@ -84,7 +74,7 @@ type AddDeviceResultData struct {
 	TokenTTL      string
 }
 
-// DeviceListData holds data for the device list page
+// DeviceListData holds data for the device list page.
 type DeviceListData struct {
 	Email     string
 	Devices   []Device
@@ -93,9 +83,9 @@ type DeviceListData struct {
 	CSRFToken string
 }
 
-// HandleDeviceList displays all devices for the authenticated user
+// HandleDeviceList displays all devices for the authenticated user.
 func (h *WebUIHandler) HandleDeviceList(w http.ResponseWriter, r *http.Request) {
-	email, ok := h.authenticate(w, r)
+	email, ok := verifyBasicAuth(w, r, h.Auth, "Device Management", true)
 	if !ok {
 		return
 	}
@@ -107,15 +97,13 @@ func (h *WebUIHandler) HandleDeviceList(w http.ResponseWriter, r *http.Request) 
 
 	csrfToken := h.ensureCSRFCookie(w, r)
 
-	// List app passwords for this user
 	appPasswords, err := h.AppPassStore.List(email)
 	if err != nil {
-		log.Printf("Failed to list app passwords for %s: %v", logEmail(email), err)
+		log.Printf("Failed to list app passwords for %s: %v", logEmail(email, h.Config.DebugLogging), err)
 		h.renderDeviceList(w, email, nil, "Failed to load devices", "", csrfToken)
 		return
 	}
 
-	// Convert to Device structs
 	devices := make([]Device, len(appPasswords))
 	for i, ap := range appPasswords {
 		devices[i] = Device{
@@ -131,9 +119,9 @@ func (h *WebUIHandler) HandleDeviceList(w http.ResponseWriter, r *http.Request) 
 	h.renderDeviceList(w, email, devices, "", success, csrfToken)
 }
 
-// HandleAddDevice displays the add device form
+// HandleAddDevice displays the add device form and processes submissions.
 func (h *WebUIHandler) HandleAddDevice(w http.ResponseWriter, r *http.Request) {
-	email, ok := h.authenticate(w, r)
+	email, ok := verifyBasicAuth(w, r, h.Auth, "Device Management", true)
 	if !ok {
 		return
 	}
@@ -152,7 +140,6 @@ func (h *WebUIHandler) HandleAddDevice(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 }
 
-// processAddDevice handles the form submission
 func (h *WebUIHandler) processAddDevice(w http.ResponseWriter, r *http.Request, email string) {
 	csrfToken := h.ensureCSRFCookie(w, r)
 	if err := r.ParseForm(); err != nil {
@@ -178,7 +165,7 @@ func (h *WebUIHandler) processAddDevice(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	issued, err := h.onboardingModule().IssueOnboarding(onboarding.OnboardingIssueInput{
+	issued, err := h.Onboarding.IssueOnboarding(onboarding.OnboardingIssueInput{
 		Email:               email,
 		DeviceName:          deviceName,
 		Platform:            onboarding.Platform(platform),
@@ -193,39 +180,24 @@ func (h *WebUIHandler) processAddDevice(w http.ResponseWriter, r *http.Request, 
 		h.renderAddDevice(w, email, "Failed to create setup token", false, csrfToken)
 		return
 	}
-	if issued.Deferred {
-		setup := issued.Setup
-		h.renderAddDeviceResult(w, AddDeviceResultData{
-			Email:         email,
-			DeviceName:    deviceName,
-			Platform:      string(setup.Platform),
-			QRCodeData:    setup.QRCodeData,
-			ProfileURL:    setup.ProfileURL,
-			Title:         setup.Title,
-			Steps:         setup.Steps,
-			DownloadLabel: setup.DownloadLabel,
-			TokenExpiry:   setup.TokenExpiry,
-			TokenTTL:      setup.TokenTTL,
-		})
-		return
-	}
-	setup := issued.Setup
 
-	// Render result page
+	setup := issued.Setup
 	data := AddDeviceResultData{
 		Email:         email,
 		DeviceName:    deviceName,
-		AppPassword:   issued.AppPassword,
 		Platform:      string(setup.Platform),
 		QRCodeData:    setup.QRCodeData,
 		ProfileURL:    setup.ProfileURL,
 		Title:         setup.Title,
-		Summary:       setup.Summary,
 		Steps:         setup.Steps,
-		Fields:        setup.Fields,
 		DownloadLabel: setup.DownloadLabel,
 		TokenExpiry:   setup.TokenExpiry,
 		TokenTTL:      setup.TokenTTL,
+	}
+	if !issued.Deferred {
+		data.AppPassword = issued.AppPassword
+		data.Summary = setup.Summary
+		data.Fields = setup.Fields
 	}
 
 	h.renderAddDeviceResult(w, data)
@@ -238,9 +210,9 @@ func (h *WebUIHandler) renderAddDeviceResult(w http.ResponseWriter, data AddDevi
 	}
 }
 
-// HandleRevokeDevice revokes an app password
+// HandleRevokeDevice revokes an app password owned by the authenticated user (or any device for admin).
 func (h *WebUIHandler) HandleRevokeDevice(w http.ResponseWriter, r *http.Request) {
-	_, ok := h.authenticate(w, r)
+	email, ok := verifyBasicAuth(w, r, h.Auth, "Device Management", true)
 	if !ok {
 		return
 	}
@@ -265,7 +237,26 @@ func (h *WebUIHandler) HandleRevokeDevice(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Revoke the app password
+	if h.Config.AdminUser == "" || !strings.EqualFold(email, h.Config.AdminUser) {
+		devices, err := h.AppPassStore.List(email)
+		if err != nil {
+			log.Printf("Failed to verify device ownership for %s: %v", logEmail(email, h.Config.DebugLogging), err)
+			http.Redirect(w, r, "/devices?error=Failed+to+verify+device+ownership", http.StatusSeeOther)
+			return
+		}
+		owned := false
+		for _, d := range devices {
+			if d.ID == deviceID {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+	}
+
 	if err := h.AppPassStore.Revoke(deviceID); err != nil {
 		log.Printf("Failed to revoke device %s: %v", deviceID, err)
 		http.Redirect(w, r, "/devices?error=Failed+to+revoke+device", http.StatusSeeOther)
@@ -275,42 +266,6 @@ func (h *WebUIHandler) HandleRevokeDevice(w http.ResponseWriter, r *http.Request
 	http.Redirect(w, r, "/devices?success=Device+revoked+successfully", http.StatusSeeOther)
 }
 
-func (h *WebUIHandler) authPolicyModule() authpolicy.Module {
-	return authpolicy.New(authpolicy.Config{AdminUser: h.Config.AdminUser, AdminPass: h.Config.AdminPass})
-}
-
-func (h *WebUIHandler) onboardingModule() onboarding.Module {
-	return onboarding.New(&mobileconfig.ProfileGenerator{}, h.TokenStore, h.AppPassStore, onboarding.Config{
-		Domain:        h.Config.Domain,
-		Hostname:      h.Config.Hostname,
-		PublicBaseURL: h.Config.PublicBaseURL,
-		CalDAVURL:     h.Config.CalDAVURL,
-		CardDAVURL:    h.Config.CardDAVURL,
-		CalDAVPort:    h.Config.CalDAVPort,
-		CardDAVPort:   h.Config.CardDAVPort,
-	})
-}
-
-// authenticate checks Basic Auth credentials
-func (h *WebUIHandler) authenticate(w http.ResponseWriter, r *http.Request) (string, bool) {
-	username, password, ok := r.BasicAuth()
-	if !ok {
-		w.Header().Set("WWW-Authenticate", `Basic realm="Device Management"`)
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return "", false
-	}
-
-	email, err := h.authPolicyModule().Verify(username, password, true)
-	if err != nil {
-		w.Header().Set("WWW-Authenticate", `Basic realm="Device Management"`)
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return "", false
-	}
-
-	return email, true
-}
-
-// renderDeviceList renders the device list template
 func (h *WebUIHandler) renderDeviceList(w http.ResponseWriter, email string, devices []Device, errorMsg, successMsg, csrfToken string) {
 	data := DeviceListData{
 		Email:     email,
@@ -326,7 +281,6 @@ func (h *WebUIHandler) renderDeviceList(w http.ResponseWriter, email string, dev
 	}
 }
 
-// renderAddDevice renders the add device template
 func (h *WebUIHandler) renderAddDevice(w http.ResponseWriter, email string, errorMsg string, success bool, csrfToken string) {
 	data := AddDeviceData{
 		Email:     email,
@@ -375,9 +329,8 @@ func (h *WebUIHandler) verifyCSRF(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(formToken)) == 1
 }
 
-// ServeStatic serves static assets
+// ServeStatic serves embedded static assets.
 func (h *WebUIHandler) ServeStatic(w http.ResponseWriter, r *http.Request) {
-	// Remove /static/ prefix
 	path := strings.TrimPrefix(r.URL.Path, "/static/")
 	if path == "" || strings.Contains(path, "..") {
 		http.NotFound(w, r)
@@ -390,7 +343,6 @@ func (h *WebUIHandler) ServeStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set content type based on extension
 	if strings.HasSuffix(path, ".css") {
 		w.Header().Set("Content-Type", "text/css")
 	} else if strings.HasSuffix(path, ".js") {

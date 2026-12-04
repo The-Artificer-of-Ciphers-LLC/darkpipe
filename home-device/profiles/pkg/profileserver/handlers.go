@@ -1,7 +1,7 @@
-// Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The Artificer of Ciphers, LLC
 
-package main
+package profileserver
 
 import (
 	"encoding/json"
@@ -10,94 +10,56 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
-	"strings"
 	"time"
 
-	"github.com/darkpipe/darkpipe/profiles/internal/logutil"
-	"github.com/darkpipe/darkpipe/profiles/pkg/apppassword"
+	"github.com/darkpipe/darkpipe/internal/privacy"
 	"github.com/darkpipe/darkpipe/profiles/pkg/authpolicy"
 	"github.com/darkpipe/darkpipe/profiles/pkg/autoconfig"
 	"github.com/darkpipe/darkpipe/profiles/pkg/autodiscover"
-	"github.com/darkpipe/darkpipe/profiles/pkg/mobileconfig"
 	"github.com/darkpipe/darkpipe/profiles/pkg/onboarding"
-	"github.com/darkpipe/darkpipe/profiles/pkg/qrcode"
 )
 
-// profileDebug controls whether full email addresses are logged.
-// Set PROFILE_DEBUG=true to enable verbose logging.
-var profileDebug = strings.EqualFold(os.Getenv("PROFILE_DEBUG"), "true")
-
-// logEmail returns the email address redacted for logging, unless PROFILE_DEBUG is set.
-func logEmail(email string) string {
-	if profileDebug {
+// logEmail returns the email address redacted for logging, unless debug is enabled.
+func logEmail(email string, debug bool) string {
+	if debug {
 		return email
 	}
-	return logutil.RedactEmail(email)
+	return privacy.RedactEmail(email)
 }
 
-// ServerConfig holds the configuration for the profile server.
-type ServerConfig struct {
-	Domain        string
-	Hostname      string
-	PublicBaseURL string
-	CalDAVURL     string
-	CardDAVURL    string
-	CalDAVPort    int
-	CardDAVPort   int
-	AdminUser     string
-	AdminPass     string
-}
-
-// ProfileHandler handles all profile-related HTTP requests.
-type ProfileHandler struct {
-	ProfileGen   *mobileconfig.ProfileGenerator
-	TokenStore   qrcode.TokenStore
-	AppPassStore apppassword.Store
-	Config       ServerConfig
-}
-
-func (h *ProfileHandler) onboardingModule() onboarding.Module {
-	return onboarding.New(h.ProfileGen, h.TokenStore, h.AppPassStore, onboarding.Config{
-		Domain:        h.Config.Domain,
-		Hostname:      h.Config.Hostname,
-		PublicBaseURL: h.Config.PublicBaseURL,
-		CalDAVURL:     h.Config.CalDAVURL,
-		CardDAVURL:    h.Config.CardDAVURL,
-		CalDAVPort:    h.Config.CalDAVPort,
-		CardDAVPort:   h.Config.CardDAVPort,
-	})
-}
-
-func (h *ProfileHandler) authPolicyModule() authpolicy.Module {
-	return authpolicy.New(authpolicy.Config{AdminUser: h.Config.AdminUser, AdminPass: h.Config.AdminPass})
-}
-
-func (h *ProfileHandler) verifyAdminBasicAuth(w http.ResponseWriter, r *http.Request) bool {
+func verifyBasicAuth(w http.ResponseWriter, r *http.Request, auth authpolicy.Module, realm string, requireEmailUsername bool) (string, bool) {
 	user, pass, ok := r.BasicAuth()
 	if !ok {
-		w.Header().Set("WWW-Authenticate", `Basic realm="QR Generation"`)
+		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Basic realm="%s"`, realm))
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return false
+		return "", false
 	}
-	if _, err := h.authPolicyModule().Verify(user, pass, false); err != nil {
-		w.Header().Set("WWW-Authenticate", `Basic realm="QR Generation"`)
+	identity, err := auth.Verify(user, pass, requireEmailUsername)
+	if err != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Basic realm="%s"`, realm))
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return false
+		return "", false
 	}
-	return true
+	return identity, true
 }
 
-func (h *ProfileHandler) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
+func basicAuthMiddleware(auth authpolicy.Module, realm string, requireEmailUsername bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !h.verifyAdminBasicAuth(w, r) {
+		if _, ok := verifyBasicAuth(w, r, auth, realm, requireEmailUsername); !ok {
 			return
 		}
 		next(w, r)
 	}
 }
 
-// HandleProfileDownload handles GET /profile/download?token=<token>
+// ProfileHandler handles profile, autoconfig, autodiscover, health, and QR HTTP requests.
+type ProfileHandler struct {
+	Onboarding onboarding.Module
+	Auth       authpolicy.Module
+	Config     Config
+}
+
+// HandleProfileDownload handles GET /profile/download?token=<token>.
 func (h *ProfileHandler) HandleProfileDownload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -110,7 +72,7 @@ func (h *ProfileHandler) HandleProfileDownload(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	profileData, email, err := h.onboardingModule().GenerateMobileConfigFromToken(token)
+	profileData, email, err := h.Onboarding.GenerateMobileConfigFromToken(token)
 	if err != nil {
 		switch err.(type) {
 		case onboarding.ErrInvalidToken, onboarding.ErrExpiredToken, onboarding.ErrUsedToken:
@@ -122,25 +84,20 @@ func (h *ProfileHandler) HandleProfileDownload(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// Serve as .mobileconfig file
 	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
 	w.Header().Set("Content-Disposition", `attachment; filename="darkpipe-mail.mobileconfig"`)
 	w.WriteHeader(http.StatusOK)
 	w.Write(profileData)
 
-	log.Printf("Profile downloaded for %s (token: %s)", logEmail(email), token[:8])
+	log.Printf("Profile downloaded for %s (token: %s)", logEmail(email, h.Config.DebugLogging), token[:8])
 }
 
-// HandleAutoconfig handles GET /mail/config-v1.1.xml?emailaddress=<email>
+// HandleAutoconfig handles GET /mail/config-v1.1.xml?emailaddress=<email>.
 func (h *ProfileHandler) HandleAutoconfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	// Email address is optional (Thunderbird sends it, but we don't require it)
-	emailAddress := r.URL.Query().Get("emailaddress")
-	_ = emailAddress // Not used in generation for now
 
 	xml, err := autoconfig.GenerateAutoconfig(h.Config.Domain, h.Config.Hostname)
 	if err != nil {
@@ -154,12 +111,11 @@ func (h *ProfileHandler) HandleAutoconfig(w http.ResponseWriter, r *http.Request
 	w.Write(xml)
 }
 
-// HandleAutodiscover handles GET/POST /autodiscover/autodiscover.xml
+// HandleAutodiscover handles GET/POST /autodiscover/autodiscover.xml.
 func (h *ProfileHandler) HandleAutodiscover(w http.ResponseWriter, r *http.Request) {
 	var email string
 
 	if r.Method == http.MethodPost {
-		// Outlook sends POST with XML body containing email (limit to 1 MiB)
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		defer r.Body.Close()
 		body, err := io.ReadAll(r.Body)
@@ -181,7 +137,6 @@ func (h *ProfileHandler) HandleAutodiscover(w http.ResponseWriter, r *http.Reque
 		email = parsedEmail
 	}
 
-	// Generate autodiscover XML
 	xml, err := autodiscover.GenerateAutodiscover(email, h.Config.Hostname)
 	if err != nil {
 		log.Printf("Autodiscover generation error: %v", err)
@@ -194,16 +149,15 @@ func (h *ProfileHandler) HandleAutodiscover(w http.ResponseWriter, r *http.Reque
 	w.Write(xml)
 }
 
-// HandleHealth handles GET /health
+// HandleHealth handles GET /health.
 func (h *ProfileHandler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("OK"))
 }
 
-// HandleQRGenerate handles GET /qr/generate?email=<email>
-// Authenticated endpoint that generates a QR code and returns PNG image.
+// HandleQRGenerate handles GET /qr/generate?email=<email>.
 func (h *ProfileHandler) HandleQRGenerate(w http.ResponseWriter, r *http.Request) {
-	if !h.verifyAdminBasicAuth(w, r) {
+	if _, ok := verifyBasicAuth(w, r, h.Auth, "QR Generation", false); !ok {
 		return
 	}
 
@@ -213,26 +167,24 @@ func (h *ProfileHandler) HandleQRGenerate(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	png, err := h.onboardingModule().GenerateQRPNG(email, 256)
+	png, err := h.Onboarding.GenerateQRPNG(email, 256)
 	if err != nil {
 		log.Printf("QR code generation error: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
-	// Return as downloadable PNG
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="qr-%s.png"`, email))
 	w.WriteHeader(http.StatusOK)
 	w.Write(png)
 
-	log.Printf("QR code generated for %s", logEmail(email))
+	log.Printf("QR code generated for %s", logEmail(email, h.Config.DebugLogging))
 }
 
-// HandleQRImage handles GET /qr/image?email=<email>
-// Same as HandleQRGenerate but returns inline image (for webmail embedding).
+// HandleQRImage handles GET /qr/image?email=<email>.
 func (h *ProfileHandler) HandleQRImage(w http.ResponseWriter, r *http.Request) {
-	if !h.verifyAdminBasicAuth(w, r) {
+	if _, ok := verifyBasicAuth(w, r, h.Auth, "QR Generation", false); !ok {
 		return
 	}
 
@@ -242,26 +194,16 @@ func (h *ProfileHandler) HandleQRImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	png, err := h.onboardingModule().GenerateQRPNG(email, 256)
+	png, err := h.Onboarding.GenerateQRPNG(email, 256)
 	if err != nil {
 		log.Printf("QR code generation error: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
-	// Return as inline image
 	w.Header().Set("Content-Type", "image/png")
 	w.WriteHeader(http.StatusOK)
 	w.Write(png)
-}
-
-// extractEmailFromAutodiscoverXML extracts and validates email from Outlook autodiscover request XML.
-func extractEmailFromAutodiscoverXML(rawXML string) string {
-	email, err := autodiscover.ExtractEmailFromRequest([]byte(rawXML))
-	if err != nil {
-		return ""
-	}
-	return email
 }
 
 // LogRequest is middleware for request logging in JSON format.
@@ -269,14 +211,13 @@ func LogRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
-		// Wrap ResponseWriter to capture status code
 		lw := &loggingResponseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 		next.ServeHTTP(lw, r)
 
 		logEntry := map[string]interface{}{
 			"method":     r.Method,
 			"path":       r.URL.Path,
-			"query":      logutil.RedactQueryParams(r.URL.RawQuery),
+			"query":      privacy.RedactQueryParams(r.URL.RawQuery),
 			"status":     lw.statusCode,
 			"duration":   time.Since(start).Milliseconds(),
 			"remote":     r.RemoteAddr,

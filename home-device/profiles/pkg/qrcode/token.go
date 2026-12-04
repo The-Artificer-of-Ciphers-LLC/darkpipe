@@ -56,26 +56,50 @@ type Token struct {
 
 // MemoryTokenStore is an in-memory implementation of TokenStore with thread safety.
 type MemoryTokenStore struct {
-	mu     sync.RWMutex
-	tokens map[string]*Token
+	mu        sync.RWMutex
+	tokens    map[string]*Token
+	stopCh    chan struct{}
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 // NewMemoryTokenStore creates a new in-memory token store.
 func NewMemoryTokenStore() *MemoryTokenStore {
 	store := &MemoryTokenStore{
 		tokens: make(map[string]*Token),
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 
 	// Start cleanup goroutine (runs every 5 minutes)
 	go func() {
+		defer close(store.done)
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			store.Cleanup()
+		for {
+			select {
+			case <-store.stopCh:
+				return
+			case <-ticker.C:
+				store.Cleanup()
+			}
 		}
 	}()
 
 	return store
+}
+
+// Close stops the background cleanup goroutine and waits for it to exit.
+func (s *MemoryTokenStore) Close() error {
+	s.closeOnce.Do(func() {
+		if s.stopCh != nil {
+			close(s.stopCh)
+		}
+	})
+	if s.done != nil {
+		<-s.done
+	}
+	return nil
 }
 
 // Create generates a new single-use token for the given email.
