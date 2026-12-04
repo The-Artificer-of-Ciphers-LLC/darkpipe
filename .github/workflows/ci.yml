@@ -1,0 +1,275 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      containers: ${{ steps.filter.outputs.containers }}
+      website: ${{ steps.filter.outputs.website }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed paths
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+            echo "containers=true" >> "$GITHUB_OUTPUT"
+            echo "website=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}")
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          if echo "$CHANGED" | grep -Eq '(\.go$|go\.mod$|go\.sum$|scripts/verify-log-redaction\.sh$|\.github/workflows/ci\.yml$)'; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if echo "$CHANGED" | grep -Eq '(^(cloud-relay|home-device|deploy|scripts)/|Dockerfile|docker-compose|\.github/workflows/ci\.yml$)'; then
+            echo "containers=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "containers=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if echo "$CHANGED" | grep -Eq '(^website/|\.github/workflows/ci\.yml$)'; then
+            echo "website=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "website=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  go-check:
+    name: Go Vet, Test & Hygiene
+    needs: [changes]
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache: false
+
+      - name: Run Go vet and tests across all modules
+        run: |
+          go vet ./... && go test ./...
+          (cd deploy/setup && go vet ./... && go test ./...)
+          (cd home-device/profiles && go vet ./... && go test ./...)
+
+      - name: Run log redaction check
+        run: bash scripts/verify-log-redaction.sh
+
+      - name: Check SPDX license headers on changed Go files
+        if: github.event_name == 'pull_request'
+        run: |
+          MISSING=0
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            if ! grep -q 'SPDX-License-Identifier: AGPL-3.0-or-later' "$file"; then
+              echo "Missing SPDX header in $file"
+              MISSING=1
+            fi
+          done < <(git diff --name-only --diff-filter=AM "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}" -- '*.go')
+          if [ "$MISSING" -ne 0 ]; then
+            echo "Every added or modified .go file must include '// SPDX-License-Identifier: AGPL-3.0-or-later'"
+            exit 1
+          fi
+
+  docker-validate:
+    name: Docker Compose & Script Validation
+    needs: [changes]
+    if: needs.changes.outputs.containers == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Docker version
+        run: docker version
+
+      - name: Validate cloud-relay base compose
+        run: docker compose -f cloud-relay/docker-compose.yml config --quiet
+
+      - name: Validate cloud-relay Podman overlay
+        run: docker compose -f cloud-relay/docker-compose.yml -f cloud-relay/docker-compose.podman.yml config --quiet
+
+      - name: Validate cloud-relay SELinux overlay
+        run: docker compose -f cloud-relay/docker-compose.yml -f cloud-relay/docker-compose.podman-selinux.yml config --quiet
+
+      - name: Validate cloud-relay Podman + SELinux overlay
+        run: docker compose -f cloud-relay/docker-compose.yml -f cloud-relay/docker-compose.podman.yml -f cloud-relay/docker-compose.podman-selinux.yml config --quiet
+
+      - name: Validate cloud-relay certbot compose
+        run: docker compose -f cloud-relay/certbot/docker-compose.certbot.yml config --quiet
+
+      - name: Validate home-device base compose
+        run: docker compose -f home-device/docker-compose.yml config --quiet
+
+      - name: Validate home-device Podman overlay
+        run: docker compose -f home-device/docker-compose.yml -f home-device/docker-compose.podman.yml config --quiet
+
+      - name: Validate home-device SELinux overlay
+        run: docker compose -f home-device/docker-compose.yml -f home-device/docker-compose.podman-selinux.yml config --quiet
+
+      - name: Validate home-device Podman + SELinux overlay
+        run: docker compose -f home-device/docker-compose.yml -f home-device/docker-compose.podman.yml -f home-device/docker-compose.podman-selinux.yml config --quiet
+
+      - name: Run verify-podman-compat.sh
+        run: bash scripts/verify-podman-compat.sh
+
+      - name: Run verify-container-security.sh
+        run: bash scripts/verify-container-security.sh
+
+      - name: Run upstream container checks
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 -m unittest scripts/test_check_upstream_containers.py
+          python3 scripts/check-upstream-containers.py --mode preflight
+
+      - name: Run check-runtime.sh --ci
+        run: bash scripts/check-runtime.sh --ci
+
+      - name: Run validate-infrastructure.sh --dry-run
+        run: |
+          bash scripts/validate-infrastructure.sh --dry-run --json | python3 -c "
+          import sys, json
+          d = json.load(sys.stdin)
+          total = sum(len(s['checks']) for s in d['sections'].values())
+          assert d['overall_status'] == 'pass', 'Failed: ' + d['overall_status']
+          print('Infrastructure validation dry-run: ' + str(total) + ' checks passed')
+          "
+
+      - name: Run validate-device-connectivity.sh --dry-run
+        run: |
+          bash scripts/validate-device-connectivity.sh --dry-run --json | python3 -c "
+          import sys, json
+          d = json.load(sys.stdin)
+          assert d['overall_status'] == 'pass', 'Failed: ' + d['overall_status']
+          print('Device connectivity dry-run: ' + str(d['total_checks']) + ' checks passed')
+          "
+
+  podman-validate:
+    name: Podman Build & Compose Validation
+    needs: [changes]
+    if: needs.changes.outputs.containers == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Podman version
+        run: podman version
+
+      - name: Install podman-compose
+        run: pip install podman-compose
+
+      - name: Build cloud-relay/Dockerfile
+        run: podman build --format docker -f cloud-relay/Dockerfile .
+
+      - name: Build home-device/maddy/Dockerfile
+        run: podman build --format docker -f home-device/maddy/Dockerfile .
+
+      - name: Build home-device/postfix-dovecot/Dockerfile
+        run: podman build --format docker -f home-device/postfix-dovecot/Dockerfile .
+
+      - name: Build home-device/profiles/Dockerfile
+        run: podman build --format docker -f home-device/profiles/Dockerfile .
+
+      - name: Build home-device/stalwart/Dockerfile
+        run: podman build --format docker -f home-device/stalwart/Dockerfile .
+
+      - name: Validate cloud-relay compose (podman-compose)
+        run: podman-compose -f cloud-relay/docker-compose.yml config || echo "⚠️ podman-compose config differs — non-fatal"
+
+      - name: Validate home-device compose (podman-compose)
+        run: podman-compose -f home-device/docker-compose.yml config || echo "⚠️ podman-compose config differs — non-fatal"
+
+      - name: Run check-runtime.sh --ci
+        run: bash scripts/check-runtime.sh --ci
+
+  website-build:
+    name: Website Build
+    needs: [changes]
+    if: needs.changes.outputs.website == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install and build website
+        working-directory: website
+        run: |
+          npm ci
+          npm run build
+
+  ci-gate:
+    name: CI Gate
+    needs: [changes, go-check, docker-validate, podman-validate, website-build]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      CHANGES_RESULT: ${{ needs.changes.result }}
+      GO_CHECK_RESULT: ${{ needs.go-check.result }}
+      DOCKER_VALIDATE_RESULT: ${{ needs.docker-validate.result }}
+      PODMAN_VALIDATE_RESULT: ${{ needs.podman-validate.result }}
+      WEBSITE_BUILD_RESULT: ${{ needs.website-build.result }}
+    steps:
+      - name: Evaluate CI gate results
+        run: |
+          echo "| Job | Result |"
+          echo "| --- | --- |"
+          echo "| changes | ${CHANGES_RESULT} |"
+          echo "| go-check | ${GO_CHECK_RESULT} |"
+          echo "| docker-validate | ${DOCKER_VALIDATE_RESULT} |"
+          echo "| podman-validate | ${PODMAN_VALIDATE_RESULT} |"
+          echo "| website-build | ${WEBSITE_BUILD_RESULT} |"
+
+          if [ "${CHANGES_RESULT}" != "success" ]; then
+            echo "CI Gate failed: changes job result was '${CHANGES_RESULT}'" >&2
+            exit 1
+          fi
+
+          for name_val in \
+            "go-check:${GO_CHECK_RESULT}" \
+            "docker-validate:${DOCKER_VALIDATE_RESULT}" \
+            "podman-validate:${PODMAN_VALIDATE_RESULT}" \
+            "website-build:${WEBSITE_BUILD_RESULT}"; do
+            job="${name_val%%:*}"
+            res="${name_val#*:}"
+            case "$res" in
+              success|skipped) ;;
+              *)
+                echo "CI Gate failed: ${job} result was '${res}'" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          echo "CI Gate passed."

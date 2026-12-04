@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in DarkPipe
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! Please search existing issues and check the FAQ/troubleshooting docs first.
+        **Do NOT report security vulnerabilities here.** Use GitHub Private Vulnerability Reporting instead.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem Description
+      description: Clear and concise description of what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Exact commands or steps to reproduce the issue.
+      placeholder: |
+        1. Run `...`
+        2. Configure `...`
+        3. Observe `...`
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What you expected to happen and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment Details
+      description: OS, container runtime (Docker/Podman version), DarkPipe version/tag, and mail server choice (Stalwart/Maddy/Postfix+Dovecot).
+      placeholder: |
+        - OS: Ubuntu 24.04
+        - Runtime: Docker 27.x / Podman 5.3
+        - DarkPipe version: v1.1.2
+        - Mail server: stalwart
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs (Sanitized)
+      description: Paste relevant logs (`docker compose logs`). Redact any domains, IP addresses, emails, or secrets.
+      render: shell

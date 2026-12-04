@@ -409,7 +409,7 @@ See [docs/release-process.md](release-process.md) for the full release checklist
 
 ## Code of Conduct
 
-DarkPipe is an inclusive project. We expect all contributors to:
+DarkPipe is an inclusive project. See our [Code of Conduct](../CODE_OF_CONDUCT.md) for full expectations and enforcement details. We expect all contributors to:
 
 - **Be respectful:** Treat others with respect and empathy
 - **Be constructive:** Provide helpful feedback and criticism
