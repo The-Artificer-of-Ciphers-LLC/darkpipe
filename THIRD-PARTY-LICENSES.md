@@ -170,3 +170,13 @@ The following software runs as separate processes in Docker containers and is NO
 | WireGuard | GPLv2 | VPN tunnel (kernel module) |
 | step-ca | Apache-2.0 | Internal CA |
 | Certbot | Apache-2.0 | ACME client |
+
+## Website Fonts
+
+The darkpipe.org website (`website/`) self-hosts the following fonts in `website/public/fonts/`. They are redistributed unmodified (latin and latin-ext woff2 subsets, taken from the Fontsource npm packages v5.3.0), and each font's license file ships alongside the font files.
+
+| Font | License | License file |
+|------|---------|--------------|
+| IBM Plex Sans | SIL Open Font License 1.1 | `website/public/fonts/OFL-IBM-Plex-Sans.txt` |
+| Space Mono | SIL Open Font License 1.1 | `website/public/fonts/OFL-Space-Mono.txt` |
+| JetBrains Mono | SIL Open Font License 1.1 | `website/public/fonts/OFL-JetBrains-Mono.txt` |
