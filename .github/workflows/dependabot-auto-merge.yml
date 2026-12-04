@@ -1,8 +1,9 @@
 name: Dependabot Auto-Merge
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
 
 permissions:
   pull-requests: write
@@ -10,24 +11,65 @@ permissions:
 
 jobs:
   dependabot-auto-merge:
-    name: Approve & Enable Auto-Merge
+    name: Auto-Merge Eligible Dependabot PR
     runs-on: ubuntu-latest
-    if: ${{ github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' }}
+    if: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
     steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@v2
-
-      - name: Approve and enable auto-merge for minor/patch updates
-        if: ${{ steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor' }}
+      - name: Auto-merge eligible Dependabot PR
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
         run: |
-          gh pr review --approve "$PR_URL"
-          gh pr merge --auto --squash "$PR_URL"
+          PR_JSON=$(gh api "repos/${REPO}/pulls?state=open&head=${HEAD_OWNER}:${HEAD_BRANCH}")
+          PR_URL=$(echo "$PR_JSON" | python3 -c "
+          import json, re, sys
 
-      - name: Skip auto-merge for major updates
-        if: ${{ steps.metadata.outputs.update-type != 'version-update:semver-patch' && steps.metadata.outputs.update-type != 'version-update:semver-minor' }}
-        run: |
-          echo "Skipping auto-merge for update-type='${{ steps.metadata.outputs.update-type }}' (major version bumps require manual review)."
+          prs = json.load(sys.stdin)
+          if not prs:
+              print('', end='')
+              sys.exit(0)
+
+          pr = prs[0]
+          login = (pr.get('user') or {}).get('login', '')
+          base_ref = (pr.get('base') or {}).get('ref', '')
+          head_ref = (pr.get('head') or {}).get('ref', '')
+          title = pr.get('title', '')
+          html_url = pr.get('html_url', '')
+
+          if login != 'dependabot[bot]' or base_ref != 'main':
+              print('', end='')
+              sys.exit(0)
+
+          eligible = False
+          if '-minor-patch-' in head_ref:
+              eligible = True
+          else:
+              m = re.search(r'\bfrom\s+v?(\d+)(?:\.|\b).*?\bto\s+v?(\d+)(?:\.|\b)', title, re.IGNORECASE)
+              if m and m.group(1) == m.group(2):
+                  eligible = True
+
+          if not eligible:
+              print(f'SKIP:{html_url}:{title}', end='')
+              sys.exit(0)
+
+          print(f'MERGE:{html_url}', end='')
+          ")
+
+          if [ -z "$PR_URL" ]; then
+            echo "No open Dependabot PR targeting main for ${HEAD_OWNER}:${HEAD_BRANCH}; skipping."
+            exit 0
+          fi
+
+          case "$PR_URL" in
+            SKIP:*)
+              echo "Skipping major version bump (requires manual review): ${PR_URL#SKIP:}"
+              exit 0
+              ;;
+            MERGE:*)
+              TARGET_URL="${PR_URL#MERGE:}"
+              echo "Enabling squash auto-merge for ${TARGET_URL}"
+              gh pr merge --auto --squash "$TARGET_URL" || gh pr merge --squash "$TARGET_URL"
+              ;;
+          esac

@@ -198,7 +198,7 @@ func (c *CardDAVSync) SyncAddressBook(ctx context.Context, sourcePath, destPath 
 
 		// PUT contact to destination
 		contactPath := fmt.Sprintf("%s/%s.vcf", destPath, email)
-		_, err = c.Dest.PutAddressObject(ctx, contactPath, cardToWrite)
+		_, err = c.Dest.PutAddressObject(ctx, contactPath, cardToWrite, nil)
 		if err != nil {
 			log.Printf("Warning: failed to put contact %s: %v", email, err)
 			result.Errors++
