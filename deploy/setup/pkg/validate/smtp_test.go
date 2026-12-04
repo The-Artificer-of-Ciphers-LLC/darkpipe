@@ -1,7 +1,6 @@
 package validate
 
 import (
-	"bufio"
 	"fmt"
 	"net"
 	"testing"
@@ -55,27 +54,10 @@ func TestValidateSMTPBanner_ValidBanner(t *testing.T) {
 		fmt.Fprintf(conn, "220 mail.example.com ESMTP ready\r\n")
 	}()
 
-	// ValidateSMTPBanner always dials port 25, so we test the structure differently:
-	// We test that connecting to our mock and reading the banner works at the protocol level
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
-	if err != nil {
-		t.Fatalf("failed to connect to mock SMTP: %v", err)
-	}
-	defer conn.Close()
-
-	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	reader := bufio.NewReader(conn)
-	banner, err := reader.ReadString('\n')
-	if err != nil {
-		t.Fatalf("failed to read banner: %v", err)
-	}
-
-	if len(banner) == 0 {
-		t.Error("banner should not be empty")
-	}
-	if banner[:3] != "220" {
-		t.Errorf("banner prefix = %q, want '220'", banner[:3])
+	// Call ValidateSMTPBanner directly against the mock listener port
+	checker := &Checker{Timeout: 2 * time.Second}
+	if err := checker.ValidateSMTPBanner("127.0.0.1", port); err != nil {
+		t.Errorf("ValidateSMTPBanner returned unexpected error: %v", err)
 	}
 }
 
@@ -98,23 +80,8 @@ func TestValidateSMTPBanner_InvalidBanner(t *testing.T) {
 
 	port := ln.Addr().(*net.TCPAddr).Port
 
-	// Read the banner at the protocol level and verify it's not 220
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
-	if err != nil {
-		t.Fatalf("failed to connect to mock: %v", err)
-	}
-	defer conn.Close()
-
-	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	reader := bufio.NewReader(conn)
-	banner, err := reader.ReadString('\n')
-	if err != nil {
-		t.Fatalf("failed to read banner: %v", err)
-	}
-
-	if banner[:3] == "220" {
-		t.Error("expected non-220 banner from invalid server")
+	if err := ValidateSMTPBanner("127.0.0.1", port); err == nil {
+		t.Error("expected ValidateSMTPBanner to return error for non-220 banner")
 	}
 }
 
