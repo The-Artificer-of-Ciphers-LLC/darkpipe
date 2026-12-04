@@ -106,7 +106,7 @@ jobs:
         run: python3 scripts/check-upstream-containers.py --mode update-manifest
 
       - name: Download upstream container report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: upstream-container-report
           path: upstream-report
