@@ -86,7 +86,14 @@ echo "Private key: $PRIVATE_KEY"
 echo "Public key:  $(echo "$PRIVATE_KEY" | wg pubkey)"
 ```
 
-Write down: **cloud private key, cloud public key, home private key, home public key**.
+On **one** machine, also generate a shared 256-bit pre-shared key:
+
+```bash
+PSK=$(wg genpsk)
+echo "PresharedKey: $PSK"
+```
+
+Write down: **cloud private key, cloud public key, home private key, home public key, and the shared `PresharedKey`**.
 
 ### 2.2 Write the config files
 
@@ -100,6 +107,7 @@ ListenPort = 51820
 
 [Peer]
 PublicKey = <home-public-key>
+PresharedKey = <preshared-key>
 AllowedIPs = 10.8.0.2/32
 ```
 
@@ -112,6 +120,7 @@ PrivateKey = <home-private-key>
 
 [Peer]
 PublicKey = <cloud-public-key>
+PresharedKey = <preshared-key>
 Endpoint = <VPS-public-IP>:51820
 AllowedIPs = 10.8.0.1/32
 PersistentKeepalive = 25
@@ -121,7 +130,7 @@ These match the templates in [`transport/wireguard/config`](../../transport/wire
 
 ### 2.3 Install and start
 
-Both helper scripts take a path to a ready `wg0.conf`, install it, enable the systemd service with auto-restart, and (on the cloud) enable IP forwarding and open UDP 51820 in ufw.
+Both helper scripts take a path to a ready `wg0.conf`, install it, enable the systemd service with auto-restart, warn if `PresharedKey` is missing, and (on the cloud) enable IP forwarding and open UDP 51820 in ufw.
 
 **On the VPS:**
 
@@ -154,7 +163,9 @@ Both directions must succeed. If not: check `sudo wg show` on both sides, confir
 
 ### mTLS alternative
 
-mTLS is a minimal-footprint alternative that needs no tunnel: the relay dials the home device over mutual TLS using certificates from an internal step-ca PKI. The relay side is ready (`RELAY_TRANSPORT=mtls` plus `RELAY_CA_CERT`/`RELAY_CLIENT_CERT`/`RELAY_CLIENT_KEY` — see [configuration](configuration.md#mtls-transport)), and `deploy/pki/step-ca-setup.sh` provisions the internal CA on the home device. The checked-in home device compose files assume the WireGuard tunnel, so **WireGuard is the supported path for the standard deployment**; treat mTLS as an advanced, manual integration (see [`transport/mtls`](../../transport/mtls/)).
+mTLS is a minimal-footprint alternative that needs no tunnel: the relay dials the home device over strict TLS 1.3 mutual TLS (`ML-KEM-1024` or FIPS 203 ML-KEM hybrids) using `ML-DSA-87` certificates from the internal PKI (`transport/pki/ca`) or ECDSA P-384 + SHA-384 certificates from `step-ca`. The relay side is ready (`RELAY_TRANSPORT=mtls` plus `RELAY_CA_CERT`/`RELAY_CLIENT_CERT`/`RELAY_CLIENT_KEY` — see [configuration](configuration.md#mtls-transport)), and `deploy/pki/step-ca-setup.sh` provisions the internal CA on the home device. The checked-in home device compose files assume the WireGuard tunnel, so **WireGuard is the supported path for the standard deployment**; treat mTLS as an advanced, manual integration (see [`transport/mtls`](../../transport/mtls/)).
+
+For post-quantum key rotation, Rosenpass setup, and TLS verification steps, see [How to harden post-quantum security](how-to/harden-post-quantum-security.md) (and [Post-Quantum Security](post-quantum-security.md) for background).
 
 ## Step 3: Configure the Deployment
 
@@ -382,7 +393,7 @@ The profile server (host port **8090**) configures mail clients. Its web UI is a
 3. **Thunderbird / Outlook:** point them at `autoconfig.example.com` / `autodiscover.example.com`; the relay's caddy proxies the generated payloads. Manual settings: incoming = the `MAIL_HOSTNAME` address from Step 3, port 993 (SSL/TLS); outgoing = same address, port 587 (STARTTLS); password = the app password from step 1.
 4. **App passwords:** issue per-device app passwords from the web UI (`/devices`) instead of sharing your main password.
 
-> **Client TLS note:** the home mail server ships a self-signed TLS certificate, so a client connecting to it directly will ask you to trust it once. For remote clients, you can instead mount a Let's Encrypt (DNS-01) certificate for `MAIL_HOSTNAME` in the mail server config.
+> **Client TLS note:** the home mail server ships a self-signed ECDSA P-384 TLS certificate with a 365-day lifetime, so a client connecting to it directly will ask you to trust it once. For remote clients, you can instead mount a Let's Encrypt (DNS-01) certificate for `MAIL_HOSTNAME` in the mail server config.
 
 ## Step 8: Monitor and Maintain
 

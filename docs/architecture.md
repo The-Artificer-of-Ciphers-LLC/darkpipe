@@ -62,7 +62,7 @@ Key asymmetry: **there is no reverse proxy on the home device.** TLS for `mail.e
 The relay is deliberately ephemeral:
 
 - **Ephemeral verification** — a background check (every 60 s by default) confirms no mail persists on disk after forwarding.
-- **Offline queue** — when the home device is unreachable, the daemon encrypts the message with age and queues it in RAM (200 MiB / 10,000 message caps), spilling to S3-compatible storage when full, and purges after 7 days. See [configuration](configuration.md#s3-overflow).
+- **Offline queue** — when the home device is unreachable, the daemon encrypts the message with `age` (ML-KEM-768+X25519 hybrid) and queues it in RAM (200 MiB / 10,000 message caps), spilling to S3-compatible storage when full, and purges after 7 days. See [configuration](configuration.md#s3-overflow).
 - **PII-safe logs** — addresses are redacted by default; `RELAY_DEBUG` opts into full PII.
 - **Memory budget** — 256 MB cap, sized for a $3–6/month VPS.
 
@@ -72,11 +72,11 @@ The relay's own images are built from [`cloud-relay/`](../cloud-relay/) (multi-s
 
 Two options, selected by `RELAY_TRANSPORT`:
 
-**WireGuard (recommended)** — a full IP tunnel (`10.8.0.0/24`) between the two machines. Kernel-level, simple to operate, and it needs only one outbound rule from the home side (UDP 51820 to the VPS) — no inbound exposure on the home device. Setup scripts: [`deploy/wireguard/`](../deploy/wireguard/); config templates: [`transport/wireguard/config`](../transport/wireguard/config/templates.go).
+**WireGuard (recommended)** — a full IP tunnel (`10.8.0.0/24`) between the two machines with a 256-bit `PresharedKey` mixed into the handshake for post-quantum harvest-now-decrypt-later (HNDL) protection. Kernel-level, simple to operate, and it needs only one outbound rule from the home side (UDP 51820 to the VPS) — no inbound exposure on the home device. Setup scripts: [`deploy/wireguard/`](../deploy/wireguard/); config templates: [`transport/wireguard/config`](../transport/wireguard/config/templates.go).
 
-**mTLS** — the relay daemon dials the home device over mutual TLS, with certificates from an internal step-ca PKI ([`deploy/pki/step-ca-setup.sh`](../deploy/pki/step-ca-setup.sh), [`transport/mtls/`](../transport/mtls/), renewal via [`transport/pki/renewal`](../transport/pki/renewal/)). Smaller footprint, no kernel module — but the checked-in home device compose files assume the WireGuard tunnel, so mTLS is the advanced/manual path.
+**mTLS** — the relay daemon dials the home device over strict TLS 1.3 mutual TLS using `ML-KEM-1024` (and FIPS 203 ML-KEM hybrids) for key exchange and `ML-DSA-87` certificates from the internal PKI ([`transport/pki/ca`](../transport/pki/ca/), alongside `step-ca` ECDSA P-384 + SHA-384 via [`deploy/pki/step-ca-setup.sh`](../deploy/pki/step-ca-setup.sh), [`transport/mtls/`](../transport/mtls/), and renewal via [`transport/pki/renewal`](../transport/pki/renewal/)). Smaller footprint, no kernel module — but the checked-in home device compose files assume the WireGuard tunnel, so mTLS is the advanced/manual path.
 
-Both provide equivalent confidentiality for the cloud→home hop.
+Both provide equivalent confidentiality for the cloud→home hop. For the full post-quantum cryptography rationale and transition roadmap, see [Post-Quantum Security](post-quantum-security.md) and [ADR-0007](adr/ADR-0007-post-quantum-cryptography-posture.md).
 
 ## Home Device
 
@@ -153,8 +153,8 @@ darkpipe/
 - **Radicale** — CalDAV/CardDAV option (validated latest release)
 - **Rspamd** (+ Redis) — spam filtering and DKIM signing
 - **Caddy 2** — TLS termination on the relay
-- **WireGuard** / **step-ca** — transport options
-- **age** (filippo.io/age) — offline queue encryption
+- **WireGuard** (+ 256-bit `PresharedKey`) / **strict TLS 1.3 mTLS** (`ML-KEM-1024` + `ML-DSA-87` / `step-ca` ECDSA P-384) — transport options
+- **age** (`filippo.io/age`, ML-KEM-768+X25519 hybrid) — offline queue encryption
 - **Let's Encrypt** via certbot — public TLS
 
 ---
