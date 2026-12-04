@@ -28,6 +28,12 @@ tmp/
 
 # Build artifacts
 dns-setup
+dns-setup-linux-*
+
+# dns-setup output in the repo clone (README Quick Start): never commit DKIM private keys
+/dkim/
+/DNS-RECORDS.md
+home-device/spam-filter/rspamd/dkim-keys/*.key
 home-device/profiles/profile-server
 package-lock.json
 package.json
