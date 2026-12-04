@@ -270,7 +270,11 @@ jobs:
             git push origin "$TAG"
           fi
 
-          cat > release-body.md <<EOF
+          if [ -f "docs/releases/${TAG}.md" ]; then
+            cp "docs/releases/${TAG}.md" release-body.md
+            echo "" >> release-body.md
+          else
+            cat > release-body.md <<EOF
           ## DarkPipe ${TAG}
 
           ### Deployment
@@ -313,6 +317,7 @@ jobs:
           Fork this repository and trigger the "Build Custom Stack" workflow with your component selection.
 
           EOF
+          fi
 
           if [ -s upstream-report/upstream-report.md ]; then
             cat upstream-report/upstream-report.md >> release-body.md
