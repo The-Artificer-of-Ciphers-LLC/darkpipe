@@ -6,9 +6,10 @@ package providers
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/emersion/go-webdav/caldav"
@@ -40,46 +41,17 @@ func (p *GenericProvider) Slug() string {
 }
 
 func (p *GenericProvider) ConnectIMAP(ctx context.Context) (*imapclient.Client, error) {
-	// Default port if not specified
-	port := p.IMAPPort
-	if port == 0 {
-		if p.UseTLS {
-			port = 993
-		} else {
-			port = 143
-		}
-	}
-
-	endpoint := fmt.Sprintf("%s:%d", p.IMAPHost, port)
-
-	var client *imapclient.Client
-
-	if p.UseTLS {
-		// Direct TLS connection (IMAPS on port 993)
-		conn, err := tls.Dial("tcp", endpoint, &tls.Config{
-			ServerName:         p.IMAPHost,
-			MinVersion: tls.VersionTLS12,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to dial IMAP with TLS: %w", err)
-		}
-
-		client = imapclient.New(conn, nil)
-	} else {
+	if !p.UseTLS {
 		// STARTTLS connection (IMAP on port 143)
-		// Note: go-imap v2 handles STARTTLS differently
-		// For now, we'll use direct TLS connection
-		// TODO: Implement STARTTLS support if needed
 		return nil, fmt.Errorf("STARTTLS not yet implemented - use port 993 with UseTLS=true")
 	}
 
-	// Login with credentials
-	if err := client.Login(p.Username, p.Password).Wait(); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("login failed: %w", err)
+	port := p.IMAPPort
+	if port == 0 {
+		port = 993
 	}
 
-	return client, nil
+	return connectIMAPPassword(p.IMAPHost, port, p.Username, p.Password, "IMAP")
 }
 
 func (p *GenericProvider) ConnectCalDAV(ctx context.Context) (*caldav.Client, error) {
@@ -216,4 +188,36 @@ func (p *GenericProvider) WizardPrompts() []WizardPrompt {
 			HelpText: "CardDAV server URL (e.g., https://contacts.example.com/carddav). Leave empty to skip contact sync.",
 		},
 	}
+}
+
+func (p *GenericProvider) SourceUser() string {
+	return p.Username
+}
+
+func (p *GenericProvider) ApplyField(field, value string) error {
+	switch field {
+	case "imap_host":
+		p.IMAPHost = value
+	case "imap_port":
+		if value != "" {
+			n, err := strconv.Atoi(value)
+			if err != nil {
+				return err
+			}
+			p.IMAPPort = n
+		}
+	case "use_tls":
+		p.UseTLS = strings.EqualFold(value, "true") || value == "1" || strings.EqualFold(value, "yes")
+	case "username":
+		p.Username = value
+	case "password":
+		p.Password = value
+	case "caldav_url":
+		p.CalDAVURL = value
+	case "carddav_url":
+		p.CardDAVURL = value
+	default:
+		return fmt.Errorf("unknown field %q for provider %s", field, p.Slug())
+	}
+	return nil
 }

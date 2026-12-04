@@ -65,15 +65,20 @@ type DefaultModule struct{}
 
 func New() Module { return &DefaultModule{} }
 
+func normalizeConfig(cfg Config) Config {
+	if cfg.TLSPolicy == "" {
+		cfg.TLSPolicy = RequireTLS
+	}
+	return cfg
+}
+
 func (m *DefaultModule) Validate(cfg Config) error {
+	cfg = normalizeConfig(cfg)
 	if strings.TrimSpace(cfg.DestUser) == "" || strings.TrimSpace(cfg.DestPass) == "" {
 		return ErrInvalidConfig{Msg: "destination username/password required"}
 	}
 	if strings.TrimSpace(cfg.DestIMAP) == "" {
 		return ErrInvalidConfig{Msg: "destination IMAP endpoint required"}
-	}
-	if cfg.TLSPolicy == "" {
-		cfg.TLSPolicy = RequireTLS
 	}
 	if cfg.TLSPolicy != RequireTLS && cfg.TLSPolicy != AllowInsecureForLocalDev {
 		return ErrInvalidConfig{Msg: "invalid TLS policy"}
@@ -90,6 +95,7 @@ func (m *DefaultModule) Capabilities(cfg Config) map[Capability]bool {
 }
 
 func (m *DefaultModule) Connect(ctx context.Context, cfg Config) (*DestinationAdapters, error) {
+	cfg = normalizeConfig(cfg)
 	if err := m.Validate(cfg); err != nil { return nil, err }
 
 	host, port, err := parseHostPort(cfg.DestIMAP, 993)

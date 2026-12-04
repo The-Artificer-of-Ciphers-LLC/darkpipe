@@ -6,7 +6,6 @@ package providers
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"os"
 
@@ -39,36 +38,31 @@ func (p *GmailProvider) Slug() string {
 }
 
 func (p *GmailProvider) ConnectIMAP(ctx context.Context) (*imapclient.Client, error) {
-	// Dial TLS to imap.gmail.com:993
-	conn, err := tls.Dial("tcp", "imap.gmail.com:993", &tls.Config{
-		ServerName:         "imap.gmail.com",
-		MinVersion: tls.VersionTLS12,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to dial Gmail IMAP: %w", err)
+	return connectIMAPXOAUTH2("imap.gmail.com", 993, p.Email, p.Token, "Gmail")
+}
+
+func (p *GmailProvider) oauthConfigWithFallback() *OAuthConfig {
+	clientID, clientSecret := p.ClientID, p.ClientSecret
+	if clientID == "" || clientSecret == "" {
+		if cfg, err := GetGmailOAuthConfig(); err == nil {
+			if clientID == "" {
+				clientID = cfg.ClientID
+			}
+			if clientSecret == "" {
+				clientSecret = cfg.ClientSecret
+			}
+		}
 	}
-
-	// Create IMAP client
-	client := imapclient.New(conn, nil)
-
-	// Authenticate with XOAUTH2 SASL
-	saslClient := NewXOAUTH2Client(p.Email, p.Token.AccessToken)
-	if err := client.Authenticate(saslClient); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("XOAUTH2 authentication failed: %w", err)
+	return &OAuthConfig{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		Endpoint:     google.Endpoint,
 	}
-
-	return client, nil
 }
 
 func (p *GmailProvider) ConnectCalDAV(ctx context.Context) (*caldav.Client, error) {
 	// Create HTTP client with OAuth2 bearer auth
-	config := &OAuthConfig{
-		ClientID:     p.ClientID,
-		ClientSecret: p.ClientSecret,
-		Endpoint:     google.Endpoint,
-	}
-	tokenSource := TokenSourceFromToken(config, p.Token)
+	tokenSource := TokenSourceFromToken(p.oauthConfigWithFallback(), p.Token)
 	httpClient := oauth2.NewClient(ctx, tokenSource)
 
 	// Create CalDAV client
@@ -82,12 +76,7 @@ func (p *GmailProvider) ConnectCalDAV(ctx context.Context) (*caldav.Client, erro
 
 func (p *GmailProvider) ConnectCardDAV(ctx context.Context) (*carddav.Client, error) {
 	// Create HTTP client with OAuth2 bearer auth
-	config := &OAuthConfig{
-		ClientID:     p.ClientID,
-		ClientSecret: p.ClientSecret,
-		Endpoint:     google.Endpoint,
-	}
-	tokenSource := TokenSourceFromToken(config, p.Token)
+	tokenSource := TokenSourceFromToken(p.oauthConfigWithFallback(), p.Token)
 	httpClient := oauth2.NewClient(ctx, tokenSource)
 
 	// Create CardDAV client
@@ -162,6 +151,32 @@ func (p *GmailProvider) WizardPrompts() []WizardPrompt {
 			Field:    "email",
 			HelpText: "Your full Gmail address (e.g., user@gmail.com)",
 		},
+	}
+}
+
+func (p *GmailProvider) SourceUser() string {
+	return p.Email
+}
+
+func (p *GmailProvider) ApplyField(field, value string) error {
+	switch field {
+	case "email":
+		p.Email = value
+		return nil
+	default:
+		return fmt.Errorf("unknown field %q for provider %s", field, p.Slug())
+	}
+}
+
+func (p *GmailProvider) OAuthConfig() (*OAuthConfig, error) {
+	return GetGmailOAuthConfig()
+}
+
+func (p *GmailProvider) SetOAuthToken(token *oauth2.Token, cfg *OAuthConfig) {
+	p.Token = token
+	if cfg != nil {
+		p.ClientID = cfg.ClientID
+		p.ClientSecret = cfg.ClientSecret
 	}
 }
 

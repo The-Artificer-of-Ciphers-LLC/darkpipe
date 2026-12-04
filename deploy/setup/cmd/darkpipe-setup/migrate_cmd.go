@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/providers"
@@ -89,14 +90,20 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 		fmt.Println()
 
 		supportedProviders := [][]string{
-			{"Provider", "Description", "Features"},
-			{"gmail", "Google Gmail/Workspace", "IMAP, CalDAV, CardDAV (OAuth2)"},
-			{"outlook", "Microsoft Outlook/365", "IMAP, CalDAV, CardDAV (OAuth2)"},
-			{"icloud", "Apple iCloud", "IMAP, CalDAV, CardDAV (app password)"},
-			{"mailcow", "MailCow mail server", "IMAP + API (user export)"},
-			{"mailu", "Mailu mail server", "IMAP + API (user export)"},
-			{"docker-mailserver", "Docker Mailserver", "IMAP only"},
-			{"generic", "Any IMAP server", "IMAP, CalDAV, CardDAV (flexible)"},
+			{"Provider", "Name", "Features"},
+		}
+		slugs := providers.DefaultRegistry.List()
+		sort.Strings(slugs)
+		for _, slug := range slugs {
+			p, err := providers.DefaultRegistry.Get(slug)
+			if err != nil {
+				continue
+			}
+			supportedProviders = append(supportedProviders, []string{
+				p.Slug(),
+				p.Name(),
+				formatProviderFeatures(p),
+			})
 		}
 
 		pterm.DefaultTable.WithHasHeader().WithData(supportedProviders).Render()
@@ -147,4 +154,22 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+func formatProviderFeatures(p providers.Provider) string {
+	protocols := []string{"IMAP"}
+	if p.SupportsCalDAV() {
+		protocols = append(protocols, "CalDAV")
+	}
+	if p.SupportsCardDAV() {
+		protocols = append(protocols, "CardDAV")
+	}
+	if p.SupportsAPI() {
+		protocols = append(protocols, "API")
+	}
+	features := strings.Join(protocols, ", ")
+	if _, ok := p.(providers.OAuthProvider); ok {
+		features += " (OAuth2)"
+	}
+	return features
 }

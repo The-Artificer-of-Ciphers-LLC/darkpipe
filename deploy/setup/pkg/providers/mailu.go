@@ -6,7 +6,6 @@ package providers
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -60,25 +59,7 @@ func (p *MailuProvider) Slug() string {
 }
 
 func (p *MailuProvider) ConnectIMAP(ctx context.Context) (*imapclient.Client, error) {
-	// Dial TLS to IMAPHost:993
-	conn, err := tls.Dial("tcp", p.IMAPHost+":993", &tls.Config{
-		ServerName:         p.IMAPHost,
-		MinVersion: tls.VersionTLS12,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to dial Mailu IMAP: %w", err)
-	}
-
-	// Create IMAP client
-	client := imapclient.New(conn, nil)
-
-	// Login with credentials
-	if err := client.Login(p.Username, p.Password).Wait(); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("login failed: %w", err)
-	}
-
-	return client, nil
+	return connectIMAPPassword(p.IMAPHost, 993, p.Username, p.Password, "Mailu")
 }
 
 func (p *MailuProvider) ConnectCalDAV(ctx context.Context) (*caldav.Client, error) {
@@ -161,6 +142,42 @@ func (p *MailuProvider) WizardPrompts() []WizardPrompt {
 			HelpText: "Your mailbox password",
 		},
 	}
+}
+
+func (p *MailuProvider) SourceUser() string {
+	return p.Username
+}
+
+func (p *MailuProvider) ApplyField(field, value string) error {
+	switch field {
+	case "api_url":
+		p.APIURL = value
+	case "api_key":
+		p.APIKey = value
+	case "imap_host":
+		p.IMAPHost = value
+	case "username":
+		p.Username = value
+	case "password":
+		p.Password = value
+	default:
+		return fmt.Errorf("unknown field %q for provider %s", field, p.Slug())
+	}
+	return nil
+}
+
+func (p *MailuProvider) DiscoverCounts(ctx context.Context) (map[string]int, error) {
+	counts := make(map[string]int)
+	if users, err := p.GetUsers(ctx); err == nil {
+		counts["users"] = len(users)
+	}
+	if aliases, err := p.GetAliases(ctx); err == nil {
+		counts["aliases"] = len(aliases)
+	}
+	if domains, err := p.GetDomains(ctx); err == nil {
+		counts["domains"] = len(domains)
+	}
+	return counts, nil
 }
 
 // GetUsers retrieves all users from Mailu API

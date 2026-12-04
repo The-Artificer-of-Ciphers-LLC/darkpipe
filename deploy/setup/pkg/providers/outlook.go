@@ -6,7 +6,6 @@ package providers
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"os"
 
@@ -38,26 +37,7 @@ func (p *OutlookProvider) Slug() string {
 }
 
 func (p *OutlookProvider) ConnectIMAP(ctx context.Context) (*imapclient.Client, error) {
-	// Dial TLS to outlook.office365.com:993
-	conn, err := tls.Dial("tcp", "outlook.office365.com:993", &tls.Config{
-		ServerName:         "outlook.office365.com",
-		MinVersion: tls.VersionTLS12,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to dial Outlook IMAP: %w", err)
-	}
-
-	// Create IMAP client
-	client := imapclient.New(conn, nil)
-
-	// Authenticate with XOAUTH2 SASL
-	saslClient := NewXOAUTH2Client(p.Email, p.Token.AccessToken)
-	if err := client.Authenticate(saslClient); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("XOAUTH2 authentication failed: %w", err)
-	}
-
-	return client, nil
+	return connectIMAPXOAUTH2("outlook.office365.com", 993, p.Email, p.Token, "Outlook")
 }
 
 func (p *OutlookProvider) ConnectCalDAV(ctx context.Context) (*caldav.Client, error) {
@@ -130,6 +110,31 @@ func (p *OutlookProvider) WizardPrompts() []WizardPrompt {
 			Field:    "email",
 			HelpText: "Your full Outlook address (e.g., user@outlook.com or user@organization.com)",
 		},
+	}
+}
+
+func (p *OutlookProvider) SourceUser() string {
+	return p.Email
+}
+
+func (p *OutlookProvider) ApplyField(field, value string) error {
+	switch field {
+	case "email":
+		p.Email = value
+		return nil
+	default:
+		return fmt.Errorf("unknown field %q for provider %s", field, p.Slug())
+	}
+}
+
+func (p *OutlookProvider) OAuthConfig() (*OAuthConfig, error) {
+	return GetOutlookOAuthConfig()
+}
+
+func (p *OutlookProvider) SetOAuthToken(token *oauth2.Token, cfg *OAuthConfig) {
+	p.Token = token
+	if cfg != nil {
+		p.ClientID = cfg.ClientID
 	}
 }
 

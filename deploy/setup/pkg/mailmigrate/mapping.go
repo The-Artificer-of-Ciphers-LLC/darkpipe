@@ -7,6 +7,8 @@ package mailmigrate
 import (
 	"regexp"
 	"strings"
+
+	"github.com/darkpipe/darkpipe/deploy/setup/pkg/providers"
 )
 
 // FolderMapper handles provider-specific folder name mappings and skip rules
@@ -18,38 +20,36 @@ type FolderMapper struct {
 
 // NewFolderMapper creates a mapper with provider-specific defaults and user overrides
 func NewFolderMapper(provider string, overrides map[string]string) *FolderMapper {
+	var p providers.Provider
+	if slug := strings.ToLower(strings.TrimSpace(provider)); slug != "" {
+		if resolved, err := providers.DefaultRegistry.Get(slug); err == nil {
+			p = resolved
+		}
+	}
+	return NewFolderMapperFromProvider(p, overrides)
+}
+
+// NewFolderMapperFromProvider creates a mapper using a Provider's folder rules and user overrides
+func NewFolderMapperFromProvider(p providers.Provider, overrides map[string]string) *FolderMapper {
 	mapper := &FolderMapper{
 		Mappings:        make(map[string]string),
 		SkipFolders:     make(map[string]bool),
 		LabelsAsFolders: false,
 	}
 
-	// Apply provider-specific defaults
-	switch strings.ToLower(provider) {
-	case "gmail":
-		// Gmail special folders (per locked decisions)
-		mapper.Mappings["[Gmail]/Sent Mail"] = "Sent"
-		mapper.Mappings["[Gmail]/Drafts"] = "Drafts"
-		mapper.Mappings["[Gmail]/Trash"] = "Trash"
-		mapper.Mappings["[Gmail]/Spam"] = "Junk"
-
-		// Skip Gmail virtual folders
-		mapper.SkipFolders["[Gmail]/All Mail"] = true
-		mapper.SkipFolders["[Gmail]/Important"] = true
-		mapper.SkipFolders["[Gmail]/Starred"] = true
-
-	case "outlook":
-		// Outlook special folders
-		mapper.Mappings["Deleted Items"] = "Trash"
-		mapper.Mappings["Sent Items"] = "Sent"
-		mapper.Mappings["Junk Email"] = "Junk"
-
-		// Skip Outlook clutter
-		mapper.SkipFolders["Clutter"] = true
-
-	case "generic", "icloud", "mailcow", "mailu", "docker-mailserver":
-		// No default mappings for generic/other providers
-		// Pass-through folder names as-is
+	if p != nil {
+		for source, skip := range p.GetSkipFolders() {
+			if skip {
+				mapper.SkipFolders[source] = true
+			}
+		}
+		for source, dest := range p.GetFolderMapping() {
+			if dest == "" || mapper.SkipFolders[source] {
+				mapper.SkipFolders[source] = true
+				continue
+			}
+			mapper.Mappings[source] = dest
+		}
 	}
 
 	// Apply user overrides

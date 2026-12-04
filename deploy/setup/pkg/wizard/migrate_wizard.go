@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/AlecAivazis/survey/v2"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/imapsync"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/mailmigrate"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationdest"
@@ -17,7 +16,6 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/emersion/go-webdav/caldav"
 	"github.com/emersion/go-webdav/carddav"
-	"github.com/pterm/pterm"
 )
 
 // MigrationConfig holds all configuration for migration wizard
@@ -39,27 +37,6 @@ type MigrationConfig struct {
 	BatchSize       int
 }
 
-func providerSourceUser(p providers.Provider) string {
-	switch v := p.(type) {
-	case *providers.GmailProvider:
-		return v.Email
-	case *providers.OutlookProvider:
-		return v.Email
-	case *providers.ICloudProvider:
-		return v.Email
-	case *providers.GenericProvider:
-		return v.Username
-	case *providers.MailuProvider:
-		return v.Username
-	case *providers.MailCowProvider:
-		return v.Username
-	case *providers.DockerMailServerProvider:
-		return v.Username
-	default:
-		return ""
-	}
-}
-
 func resolveSourcePrincipal(cfg *MigrationConfig) string {
 	if cfg.SourceUser != "" {
 		return cfg.SourceUser
@@ -69,24 +46,23 @@ func resolveSourcePrincipal(cfg *MigrationConfig) string {
 
 // RunMigrationWizard executes the interactive migration wizard
 func RunMigrationWizard(ctx context.Context, cfg *MigrationConfig) error {
-	return NewFlow().Run(ctx, cfg)
+	return NewFlow(DefaultDeps()).Run(ctx, cfg)
 }
 
 // runProviderPrompts executes provider-specific authentication prompts
-func runProviderPrompts(ctx context.Context, cfg *MigrationConfig) error {
-	sourceModule := migrationsource.New()
-	return sourceModule.Authenticate(ctx, cfg.Provider)
+func (f *Flow) runProviderPrompts(ctx context.Context, cfg *MigrationConfig) error {
+	return f.deps.Source.Authenticate(ctx, cfg.Provider)
 }
 
-func showSourceMetadata(ctx context.Context, cfg *MigrationConfig) error {
-	sourceModule := migrationsource.New()
-	meta, err := sourceModule.DiscoverMetadata(ctx, cfg.Provider)
+func (f *Flow) showSourceMetadata(ctx context.Context, cfg *MigrationConfig) error {
+	meta, err := f.deps.Source.DiscoverMetadata(ctx, cfg.Provider)
 	if err != nil {
 		return err
 	}
 
-	pterm.DefaultSection.Println("Source Metadata")
-	fmt.Printf("Provider: %s (%s)\n", meta.ProviderName, meta.ProviderSlug)
+	ui := f.deps.UI
+	ui.Section("Source Metadata")
+	ui.Line(fmt.Sprintf("Provider: %s (%s)", meta.ProviderName, meta.ProviderSlug))
 
 	endpointRows := [][]string{{"Endpoint", "Value"}}
 	for _, k := range []string{"imap", "caldav", "carddav"} {
@@ -96,7 +72,7 @@ func showSourceMetadata(ctx context.Context, cfg *MigrationConfig) error {
 		}
 		endpointRows = append(endpointRows, []string{k, v})
 	}
-	_ = pterm.DefaultTable.WithHasHeader().WithData(endpointRows).Render()
+	ui.Table(endpointRows)
 
 	capRows := [][]string{{"Capability", "Supported"}}
 	for _, c := range []migrationsource.Capability{
@@ -107,23 +83,21 @@ func showSourceMetadata(ctx context.Context, cfg *MigrationConfig) error {
 	} {
 		capRows = append(capRows, []string{string(c), fmt.Sprintf("%t", meta.Capabilities[c])})
 	}
-	_ = pterm.DefaultTable.WithHasHeader().WithData(capRows).Render()
+	ui.Table(capRows)
 
 	if len(meta.Counts) > 0 {
 		countRows := [][]string{{"Metric", "Count"}}
 		for k, v := range meta.Counts {
 			countRows = append(countRows, []string{k, fmt.Sprintf("%d", v)})
 		}
-		_ = pterm.DefaultTable.WithHasHeader().WithData(countRows).Render()
+		ui.Table(countRows)
 	}
-	fmt.Println()
 	return nil
 }
 
 // connectToSource connects to source IMAP/CalDAV/CardDAV
-func connectToSource(ctx context.Context, cfg *MigrationConfig) (*imapclient.Client, *caldav.Client, *carddav.Client, error) {
-	sourceModule := migrationsource.New()
-	adapters, err := sourceModule.OpenAdapters(ctx, cfg.Provider)
+func (f *Flow) connectToSource(ctx context.Context, cfg *MigrationConfig) (*imapclient.Client, *caldav.Client, *carddav.Client, error) {
+	adapters, err := f.deps.Source.OpenAdapters(ctx, cfg.Provider)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -131,24 +105,19 @@ func connectToSource(ctx context.Context, cfg *MigrationConfig) (*imapclient.Cli
 }
 
 // promptDestinationCredentials prompts for destination credentials if not provided
-func promptDestinationCredentials(cfg *MigrationConfig) error {
+func (f *Flow) promptDestinationCredentials(cfg *MigrationConfig) error {
+	ui := f.deps.UI
 	if cfg.DestUser == "" {
-		var user string
-		prompt := &survey.Input{
-			Message: "Destination mailbox username (email address):",
-		}
-		if err := survey.AskOne(prompt, &user, survey.WithValidator(survey.Required)); err != nil {
+		user, err := ui.AskInput("Destination mailbox username (email address):", false)
+		if err != nil {
 			return err
 		}
 		cfg.DestUser = user
 	}
 
 	if cfg.DestPass == "" {
-		var pass string
-		prompt := &survey.Password{
-			Message: "Destination mailbox password:",
-		}
-		if err := survey.AskOne(prompt, &pass, survey.WithValidator(survey.Required)); err != nil {
+		pass, err := ui.AskInput("Destination mailbox password:", true)
+		if err != nil {
 			return err
 		}
 		cfg.DestPass = pass
@@ -169,21 +138,20 @@ func promptDestinationCredentials(cfg *MigrationConfig) error {
 }
 
 // connectToDestination connects to destination DarkPipe server
-func connectToDestination(ctx context.Context, cfg *MigrationConfig) (*imapclient.Client, *caldav.Client, *carddav.Client, error) {
-	dm := migrationdest.New()
-	adapters, err := dm.Connect(ctx, migrationdest.Config{
-		DestIMAP: cfg.DestIMAP,
-		DestCalDAV: cfg.DestCalDAV,
+func (f *Flow) connectToDestination(ctx context.Context, cfg *MigrationConfig) (*imapclient.Client, *caldav.Client, *carddav.Client, error) {
+	adapters, err := f.deps.Dest.Connect(ctx, migrationdest.Config{
+		DestIMAP:    cfg.DestIMAP,
+		DestCalDAV:  cfg.DestCalDAV,
 		DestCardDAV: cfg.DestCardDAV,
-		DestUser: cfg.DestUser,
-		DestPass: cfg.DestPass,
-		TLSPolicy: migrationdest.RequireTLS,
+		DestUser:    cfg.DestUser,
+		DestPass:    cfg.DestPass,
+		TLSPolicy:   migrationdest.RequireTLS,
 	})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("destination connection failed: %w", err)
 	}
 	for _, w := range adapters.Warnings {
-		pterm.Warning.Printf("Destination adapter warning: %v\n", w)
+		f.deps.UI.Warning(fmt.Sprintf("Destination adapter warning: %v", w))
 	}
 	return adapters.IMAP, adapters.CalDAV, adapters.CardDAV, nil
 }
@@ -197,11 +165,12 @@ type DryRunResult struct {
 }
 
 // runDryRun executes dry-run for all data types
-func runDryRun(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Module, calSync *mailmigrate.CalDAVSync, cardSync *mailmigrate.CardDAVSync) (*DryRunResult, error) {
+func (f *Flow) runDryRun(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Module, calSync *mailmigrate.CalDAVSync, cardSync *mailmigrate.CardDAVSync) (*DryRunResult, error) {
+	ui := f.deps.UI
 	result := &DryRunResult{}
 
 	// IMAP dry-run
-	pterm.Info.Println("Scanning IMAP folders...")
+	ui.Info("Scanning IMAP folders...")
 	imapDryRun, err := imapSync.Preview(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("IMAP dry-run failed: %w", err)
@@ -221,8 +190,7 @@ func runDryRun(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Modu
 			status,
 		})
 	}
-	pterm.DefaultTable.WithHasHeader().WithData(folderData).Render()
-	fmt.Println()
+	ui.Table(folderData)
 
 	result.TotalFolders = len(imapDryRun.Folders)
 	result.TotalMessages = imapDryRun.TotalMessages
@@ -231,58 +199,56 @@ func runDryRun(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Modu
 
 	// CalDAV dry-run if applicable
 	if calSync != nil && calSync.Source != nil {
-		pterm.Info.Println("Scanning calendars...")
+		ui.Info("Scanning calendars...")
 		calDryRun, err := calSync.DryRun(ctx, sourcePrincipal)
 		if err != nil {
-			pterm.Warning.Printf("CalDAV dry-run failed (skipping calendars): %v\n", err)
+			ui.Warning(fmt.Sprintf("CalDAV dry-run failed (skipping calendars): %v", err))
 		} else {
 			calData := [][]string{{"Calendar", "Events"}}
 			for _, cal := range calDryRun.Calendars {
 				calData = append(calData, []string{cal.Name, fmt.Sprintf("%d", cal.EventCount)})
 				result.TotalCalEvents += cal.EventCount
 			}
-			pterm.DefaultTable.WithHasHeader().WithData(calData).Render()
-			fmt.Println()
+			ui.Table(calData)
 		}
 	}
 
 	// CardDAV dry-run if applicable
 	if cardSync != nil && cardSync.Source != nil {
-		pterm.Info.Println("Scanning contacts...")
+		ui.Info("Scanning contacts...")
 		cardDryRun, err := cardSync.DryRun(ctx, sourcePrincipal)
 		if err != nil {
-			pterm.Warning.Printf("CardDAV dry-run failed (skipping contacts): %v\n", err)
+			ui.Warning(fmt.Sprintf("CardDAV dry-run failed (skipping contacts): %v", err))
 		} else {
 			cardData := [][]string{{"Address Book", "Contacts"}}
 			for _, book := range cardDryRun.Books {
 				cardData = append(cardData, []string{book.Name, fmt.Sprintf("%d", book.ContactCount)})
 				result.TotalContacts += book.ContactCount
 			}
-			pterm.DefaultTable.WithHasHeader().WithData(cardData).Render()
-			fmt.Println()
+			ui.Table(cardData)
 		}
 	}
 
 	// VCF file dry-run if provided
 	if cfg.VCFFile != "" {
-		pterm.Info.Printf("Scanning VCF file: %s\n", cfg.VCFFile)
+		ui.Info(fmt.Sprintf("Scanning VCF file: %s", cfg.VCFFile))
 		vcfDryRun, err := mailmigrate.DryRunVCF(cfg.VCFFile)
 		if err != nil {
-			pterm.Warning.Printf("VCF dry-run failed: %v\n", err)
+			ui.Warning(fmt.Sprintf("VCF dry-run failed: %v", err))
 		} else {
-			pterm.Success.Printf("VCF file contains %d contacts\n", vcfDryRun.Total)
+			ui.Success(fmt.Sprintf("VCF file contains %d contacts", vcfDryRun.Total))
 			result.TotalContacts += vcfDryRun.Total
 		}
 	}
 
 	// ICS file dry-run if provided
 	if cfg.ICSFile != "" {
-		pterm.Info.Printf("Scanning ICS file: %s\n", cfg.ICSFile)
+		ui.Info(fmt.Sprintf("Scanning ICS file: %s", cfg.ICSFile))
 		icsDryRun, err := mailmigrate.DryRunICS(cfg.ICSFile)
 		if err != nil {
-			pterm.Warning.Printf("ICS dry-run failed: %v\n", err)
+			ui.Warning(fmt.Sprintf("ICS dry-run failed: %v", err))
 		} else {
-			pterm.Success.Printf("ICS file contains %d events\n", icsDryRun.Total)
+			ui.Success(fmt.Sprintf("ICS file contains %d events", icsDryRun.Total))
 			result.TotalCalEvents += icsDryRun.Total
 		}
 	}
@@ -303,7 +269,8 @@ type MigrationResult struct {
 }
 
 // runMigration executes the actual migration with progress bars
-func runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Module, calSync *mailmigrate.CalDAVSync, cardSync *mailmigrate.CardDAVSync, totalFolders int) (*MigrationResult, error) {
+func (f *Flow) runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Module, calSync *mailmigrate.CalDAVSync, cardSync *mailmigrate.CardDAVSync, totalFolders int) (*MigrationResult, error) {
+	ui := f.deps.UI
 	result := &MigrationResult{}
 
 	// Create progress tracker
@@ -329,10 +296,10 @@ func runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.M
 
 	// Run CalDAV sync if applicable
 	if calSync != nil && calSync.Source != nil {
-		pterm.Info.Println("Migrating calendars...")
+		ui.Info("Migrating calendars...")
 		calResult, err := calSync.SyncAll(ctx, sourcePrincipal, cfg.DestUser)
 		if err != nil {
-			pterm.Warning.Printf("CalDAV sync failed: %v\n", err)
+			ui.Warning(fmt.Sprintf("CalDAV sync failed: %v", err))
 		} else {
 			result.CalEventsMigrated = calResult.Migrated
 			result.CalEventsErrors = calResult.Errors
@@ -341,10 +308,10 @@ func runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.M
 
 	// Run CardDAV sync if applicable
 	if cardSync != nil && cardSync.Source != nil {
-		pterm.Info.Println("Migrating contacts...")
+		ui.Info("Migrating contacts...")
 		cardResult, err := cardSync.SyncAll(ctx, sourcePrincipal, cfg.DestUser)
 		if err != nil {
-			pterm.Warning.Printf("CardDAV sync failed: %v\n", err)
+			ui.Warning(fmt.Sprintf("CardDAV sync failed: %v", err))
 		} else {
 			result.ContactsCreated = cardResult.Created
 			result.ContactsMerged = cardResult.Merged
@@ -354,12 +321,12 @@ func runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.M
 
 	// Import VCF if provided
 	if cfg.VCFFile != "" {
-		pterm.Info.Printf("Importing VCF file: %s\n", cfg.VCFFile)
+		ui.Info(fmt.Sprintf("Importing VCF file: %s", cfg.VCFFile))
 		// Note: This requires a CardDAV client, skip if not available
 		if cardSync != nil && cardSync.Dest != nil {
 			vcfResult, err := mailmigrate.ImportVCF(ctx, cfg.VCFFile, cardSync.Dest, "/default/", cardSync.State, cfg.StatePath, cfg.ContactsMode, nil)
 			if err != nil {
-				pterm.Warning.Printf("VCF import failed: %v\n", err)
+				ui.Warning(fmt.Sprintf("VCF import failed: %v", err))
 			} else {
 				result.ContactsCreated += vcfResult.Created
 				result.ContactsMerged += vcfResult.Merged
@@ -370,12 +337,12 @@ func runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.M
 
 	// Import ICS if provided
 	if cfg.ICSFile != "" {
-		pterm.Info.Printf("Importing ICS file: %s\n", cfg.ICSFile)
+		ui.Info(fmt.Sprintf("Importing ICS file: %s", cfg.ICSFile))
 		// Note: This requires a CalDAV client, skip if not available
 		if calSync != nil && calSync.Dest != nil {
 			icsResult, err := mailmigrate.ImportICS(ctx, cfg.ICSFile, calSync.Dest, "/default/", calSync.State, cfg.StatePath, nil)
 			if err != nil {
-				pterm.Warning.Printf("ICS import failed: %v\n", err)
+				ui.Warning(fmt.Sprintf("ICS import failed: %v", err))
 			} else {
 				result.CalEventsMigrated += icsResult.Imported
 				result.CalEventsErrors += icsResult.Errors
@@ -389,7 +356,8 @@ func runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.M
 }
 
 // displayMigrationSummary displays the final migration summary
-func displayMigrationSummary(result *MigrationResult, statePath string) {
+func (f *Flow) displayMigrationSummary(result *MigrationResult, statePath string) {
+	ui := f.deps.UI
 	// Summary table
 	summaryData := [][]string{
 		{"Data Type", "Migrated", "Skipped/Merged", "Errors"},
@@ -413,18 +381,17 @@ func displayMigrationSummary(result *MigrationResult, statePath string) {
 		},
 	}
 
-	pterm.DefaultTable.WithHasHeader().WithData(summaryData).Render()
-	fmt.Println()
+	ui.Table(summaryData)
 
 	// State file info
-	pterm.Info.Printf("Migration state saved to: %s\n", statePath)
-	pterm.Info.Println("You can resume an interrupted migration by running the same command again.")
+	ui.Info(fmt.Sprintf("Migration state saved to: %s", statePath))
+	ui.Info("You can resume an interrupted migration by running the same command again.")
 
 	// Success message
 	if result.MessagesErrors == 0 && result.CalEventsErrors == 0 && result.ContactsErrors == 0 {
-		pterm.Success.Println("Migration completed successfully!")
+		ui.Success("Migration completed successfully!")
 	} else {
-		pterm.Warning.Println("Migration completed with some errors (see details above)")
+		ui.Warning("Migration completed with some errors (see details above)")
 	}
 }
 
