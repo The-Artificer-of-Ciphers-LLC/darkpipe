@@ -1,0 +1,34 @@
+name: Feature Request
+description: Suggest an idea or improvement for DarkPipe
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for DarkPipe? We'd love to hear how it supports email sovereignty, privacy, and simplicity.
+  - type: textarea
+    id: description
+    attributes:
+      label: Feature Description
+      description: Clear description of the proposed feature and its purpose.
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use Case / Problem Solved
+      description: What problem does this solve, and how does it align with DarkPipe's core mission?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative designs you've considered.
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I would be willing to help implement or test this feature

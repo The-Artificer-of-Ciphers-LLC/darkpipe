@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/discussions
+    about: Ask questions, share deployment experiences, or discuss ideas with the community.
+  - name: Report a Security Vulnerability
+    url: https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/security/advisories/new
+    about: Privately report security vulnerabilities without disclosing them in public issues.
