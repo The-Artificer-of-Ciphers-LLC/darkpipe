@@ -96,7 +96,7 @@ fi
 
 if [ ! -f /etc/ssl/mail/cert.pem ] || [ ! -f /etc/ssl/mail/key.pem ]; then
   echo "==> Generating self-signed TLS certificate"
-  openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+  openssl req -x509 -nodes -days 365 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -sha384 \
     -keyout /etc/ssl/mail/key.pem \
     -out /etc/ssl/mail/cert.pem \
     -subj "/C=US/ST=State/L=City/O=DarkPipe/CN=${MAIL_HOSTNAME}" \

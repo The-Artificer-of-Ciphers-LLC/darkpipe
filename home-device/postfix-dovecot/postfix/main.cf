@@ -96,9 +96,13 @@ smtpd_tls_key_file = /etc/ssl/mail/key.pem
 # Traffic from cloud relay is already encrypted via WireGuard tunnel
 smtpd_tls_security_level = may
 
-# Use server cipher preference
+# Use server cipher preference (TLS 1.2+ for interoperability; high-grade ciphers only)
 smtpd_tls_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
-smtpd_tls_ciphers = medium
+smtpd_tls_mandatory_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
+smtpd_tls_ciphers = high
+smtpd_tls_mandatory_ciphers = high
+smtpd_tls_exclude_ciphers = aNULL, eNULL, EXPORT, DES, RC4, MD5, PSK, aECDH, EDH-DSS-DES-CBC3-SHA, kRSA
+# Leave tls_eecdh_auto_curves at system default so Postfix 3.10+/OpenSSL 3.5+ negotiates X25519MLKEM768 automatically
 tls_preempt_cipherlist = yes
 
 # TLS session cache
