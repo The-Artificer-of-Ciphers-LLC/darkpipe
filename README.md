@@ -8,9 +8,9 @@
 [![Build Status](https://img.shields.io/github/actions/workflow/status/The-Artificer-of-Ciphers-LLC/darkpipe/release.yml)](https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/actions)
 [![Platform Support](https://img.shields.io/badge/platform-linux%2Famd64%20%7C%20linux%2Farm64-lightgrey)](deploy/platform-guides/)
 
-DarkPipe is a complete self-hosted email sovereignty stack. A minimal cloud relay handles internet-facing SMTP (receiving and sending), then securely transports messages — without storing them — to a mail server running on hardware you control at home. You choose your mail server, webmail client, and groupware components through a modular build system. The system includes automated DNS authentication, encrypted offline queuing, device onboarding via QR codes and profiles, monitoring with a web dashboard, and migration tools for 7 popular providers.
+DarkPipe is a complete self-hosted email sovereignty stack. A minimal cloud relay handles internet-facing SMTP (receiving and sending), then passes messages over an encrypted tunnel to a mail server running on hardware you control at home. The relay keeps no mailbox of its own. You choose your mail server, webmail client, and groupware components through a modular build system. The system includes automated DNS authentication, encrypted offline queuing, device onboarding via QR codes and profiles, monitoring with a web dashboard, and migration tools for 7 popular providers.
 
-Your email lives on your hardware, encrypted in transit, never stored on someone else's server — and it still works like normal email from the outside.
+Your mailbox lives on your hardware, and mail is encrypted on its way between the relay and your home. The cloud relay holds mail only in an encrypted queue while your home device is offline. From the outside, it still works like normal email.
 
 ## Architecture
 
@@ -18,8 +18,8 @@ Your email lives on your hardware, encrypted in transit, never stored on someone
 Internet ──> Cloud Relay (VPS) ──[WireGuard/mTLS]──> Home Device (your hardware)
                   │                                           │
              Postfix MTA + relay daemon             Mail Server
-             (age-encrypted offline queue —        (Stalwart/Maddy/Postfix+Dovecot)
-              never stores mail)                    Webmail (SnappyMail/Roundcube)
+             (no mailbox; age-encrypted queue      (Stalwart/Maddy/Postfix+Dovecot)
+              only while home is offline)           Webmail (SnappyMail/Roundcube)
              Caddy (webmail, autodiscovery,         Calendar/Contacts (Radicale/Stalwart)
               dashboard — proxied into tunnel)      Rspamd (spam filter, DKIM signing)
              Certbot (Let's Encrypt)                Profile server (onboarding, dashboard)
@@ -31,7 +31,7 @@ Internet ──> Cloud Relay (VPS) ──[WireGuard/mTLS]──> Home Device (yo
 - **Outbound**: Mail Client → Home Device → Encrypted Transport → Cloud Relay → Internet
 - **Offline**: Cloud Relay queues mail encrypted, drains when Home Device reconnects
 
-**Key principle:** The cloud relay never stores mail. It's a pass-through gateway that ensures deliverability while your storage remains on hardware you physically control.
+**Key principle:** The cloud relay keeps no mailbox. It's a pass-through gateway that ensures deliverability while your storage remains on hardware you physically control. The only mail it holds is the encrypted offline queue, and only while your home device is unreachable. The relay does handle mail as it passes through, so a compromised VPS could read mail in transit and decrypt the queue, but not the mail stored at home. See [What happens if my VPS is compromised?](docs/faq.md#what-happens-if-my-vps-is-compromised)
 
 ## Features
 

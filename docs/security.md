@@ -9,9 +9,9 @@ This document provides a concise overview of DarkPipe's security model, threat m
 
 ## Security Model
 
-DarkPipe's core security promise is simple: **your mail is never stored on infrastructure you don't control.**
+DarkPipe's core security promise is simple: **your mailbox lives only on hardware you control.**
 
-The cloud relay is intentionally designed as a pass-through gateway. Mail arrives, is immediately forwarded to your home device, and is not persisted on the cloud relay's disk. This architectural decision eliminates an entire class of security concerns related to third-party mail storage.
+The cloud relay is intentionally designed as a pass-through gateway. Mail arrives, is immediately forwarded to your home device, and is not persisted on the cloud relay's disk, except in the encrypted offline queue while your home device is unreachable (see [Offline Queue Encryption](#offline-queue-encryption)). The relay does handle mail in transit, so a compromised relay can read mail passing through it; see the threat model below. This architectural decision eliminates an entire class of security concerns related to third-party mail storage.
 
 ### Core Principles
 
