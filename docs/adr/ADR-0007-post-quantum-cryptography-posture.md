@@ -65,3 +65,10 @@ Adopt a threat-prioritized, defense-in-depth post-quantum cryptography posture t
 - **mTLS strict TLS 1.3 + CNSA 2.0 (`ML-KEM-1024` + `ML-DSA-87`)**: `go test -race -count=1 ./transport/...` verifies `tls.VersionTLS13` + `tls.MLKEM1024` and ML-KEM hybrid curve negotiation, `transport/pki/ca` (`InitMLDSACA`, `IssueMLDSACertificate`) `ML-DSA-87` certificate issuance and chain verification, rejection of TLS 1.2-only and classical-only TLS 1.3 peers, and `transport/health` `tls_curve` / `post_quantum` / `server_cert_sig_alg` / `post_quantum_auth` reporting.
 - **WireGuard PSK**: `go test -race -count=1 ./transport/wireguard/...` and `bash -n deploy/wireguard/cloud-setup.sh deploy/wireguard/home-setup.sh` verify 256-bit PSK generation, validation, and `[Peer]` rendering.
 - **Perimeter & mail server TLS**: `bash scripts/verify-container-security.sh`, `bash -n home-device/postfix-dovecot/entrypoint.sh home-device/maddy/entrypoint-wrapper.sh`, and `openssl s_client -tls1_3 -groups X25519MLKEM768` confirm PQC hybrid negotiation on live endpoints.
+
+## Related Documentation
+
+- [About DarkPipe's post-quantum security posture](../post-quantum-security.md) — Explanation of HNDL vs. CRQC threat model, agency guidance, and ecosystem dependencies
+- [How to enable and verify post-quantum encryption](../how-to/harden-post-quantum-security.md) — Step-by-step operator recipes
+- [Cryptography and TLS reference](../reference/cryptography.md) — Exact algorithms, cipher suites, file modes, and `transport/health` telemetry keys
+- [DarkPipe Security](../security.md) — Overall security model and threat model

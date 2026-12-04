@@ -1,6 +1,11 @@
 # DarkPipe Security
 
-This document describes DarkPipe's security model, threat model, encryption mechanisms, and vulnerability reporting process.
+This document provides a concise overview of DarkPipe's security model, threat model, container hardening, and vulnerability reporting process. For post-quantum cryptography details, see:
+
+- [About DarkPipe's post-quantum security posture](post-quantum-security.md) (Explanation)
+- [How to enable and verify post-quantum encryption](how-to/harden-post-quantum-security.md) (How-to)
+- [Cryptography and TLS reference](reference/cryptography.md) (Reference)
+- [ADR-0007: Post-Quantum Cryptography Posture](adr/ADR-0007-post-quantum-cryptography-posture.md) (Decision record)
 
 ## Security Model
 
@@ -173,7 +178,7 @@ DarkPipe supports two transport security options: WireGuard (recommended) or mTL
 - Each endpoint has a private key and public key
 - Keys generated during setup, not shared
 - No PKI needed (public key-based authentication)
-- **Post-quantum defense:** Configure a 256-bit `PresharedKey` (`wg genpsk`) in `[Peer]` on both endpoints, or run [Rosenpass](https://rosenpass.eu/) for continuous ML-KEM-1024 / Classic McEliece PSK rotation (see [Post-Quantum Cryptography](post-quantum-security.md))
+- **Post-quantum defense:** Supports a 256-bit `PresharedKey` or optional [Rosenpass](https://rosenpass.eu/) rotation (see [How to enable and verify post-quantum encryption](how-to/harden-post-quantum-security.md))
 
 **Security Properties:**
 - Forward secrecy (ephemeral key exchange)
@@ -184,26 +189,21 @@ DarkPipe supports two transport security options: WireGuard (recommended) or mTL
 
 #### mTLS Transport
 
-**Protocol:** Strict Mutual TLS 1.3 on **Go 1.27.4** with pure NIST FIPS 203 `tls.MLKEM1024` and ML-KEM hybrid key exchange (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `SecP256r1MLKEM768`; TLS 1.2 and classical-only downgrades are rejected)
+**Protocol:** Strict Mutual TLS 1.3 on Go 1.27.4 with FIPS 203 `MLKEM1024` and ML-KEM hybrid key exchange (TLS 1.2 and classical-only downgrades are rejected; see [Cryptography and TLS reference](reference/cryptography.md)).
 
 **Architecture:**
-- TCP connection with certificate-based mutual authentication
-- Both cloud relay and home device present certificates
-- Certificates issued by internal PKI: pure-Go FIPS 204 `ML-DSA-87` (`transport/pki/ca`: `InitMLDSACA` + `IssueMLDSACertificate`) alongside `step-ca` ECDSA P-384
-- `transport/health` reports `tls_version`, `tls_curve`, `post_quantum`, `server_cert_sig_alg`, and `post_quantum_auth` status
+- TCP connection with certificate-based mutual authentication between cloud relay and home device
+- Internal PKI via pure-Go FIPS 204 `ML-DSA-87` (`transport/pki/ca`) or `step-ca` ECDSA P-384
+- PQC status reported in `transport/health`
 
 **Certificate Management:**
-- Internal PKI supports pure-Go `ML-DSA-87` CA/leaf issuance (`transport/pki/ca`) alongside `step-ca` ECDSA P-384 on the home device
-- Cloud relay certificate issued by internal CA
-- Home device certificate issued by internal CA
-- Automatic rotation (default: 30 days, configurable: 60/90 days)
+- Cloud relay and home device certificates issued by the internal CA
+- Automatic rotation (default: 30 days, configurable: 60/90 days) for `step-ca`
 
 **Security Properties:**
-- End-to-end NSA CNSA 2.0 alignment (`ML-KEM-1024` + `ML-DSA-87` + `AES-256-GCM-SHA384`) on the private mTLS backbone
-- Post-quantum forward secrecy (via TLS 1.3 + `tls.MLKEM1024` / FIPS 203 ML-KEM hybrids)
-- Post-quantum mutual authentication (`ML-DSA-87` or ECDSA P-384)
+- End-to-end NSA CNSA 2.0 alignment on the private mTLS backbone
+- Post-quantum forward secrecy and mutual authentication
 - No trusted third party (internal CA)
-- Certificate-based identity
 
 ### Mail Clients to DarkPipe
 
@@ -278,14 +278,12 @@ Mail storage encryption depends on your mail server configuration and underlying
 
 ## Post-Quantum Cryptography
 
-DarkPipe defends against **Harvest-Now, Decrypt-Later (HNDL)** attacks by prioritizing post-quantum confidentiality and key-exchange upgrades across its internal and at-rest layers while preserving external email interoperability:
+DarkPipe defends against **Harvest-Now, Decrypt-Later (HNDL)** attacks by hardening confidentiality and key-exchange layers immediately (`age` `ML-KEM-768 + X25519` offline queue, strict TLS 1.3 `MLKEM1024` / `ML-DSA-87` private mTLS, 256-bit WireGuard `PresharedKey`, and 256-bit AEAD / unpinned curves on perimeter TLS) while preserving external email interoperability:
 
-- **Offline Queue at Rest:** `age` ML-KEM-768 + X25519 hybrid (`filippo.io/age v1.3.2`)
-- **Cloud ↔ Home mTLS (Go 1.27.4):** Strict TLS 1.3 with pure NIST FIPS 203 `tls.MLKEM1024` alongside ML-KEM hybrid curves (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `SecP256r1MLKEM768`), pure-Go FIPS 204 `ML-DSA-87` internal PKI (`transport/pki/ca`: `InitMLDSACA` + `IssueMLDSACertificate`) alongside `step-ca` ECDSA P-384 for end-to-end NSA CNSA 2.0 alignment (`ML-KEM-1024` + `ML-DSA-87` + `AES-256-GCM-SHA384`), and `transport/health` telemetry (`tls_curve`, `post_quantum`, `server_cert_sig_alg`, `post_quantum_auth`)
-- **Cloud ↔ Home WireGuard:** 256-bit `PresharedKey` symmetric quantum resistance + optional Rosenpass sidecar
-- **Perimeter & Mail Server TLS:** 256-bit AEAD-prioritized cipher suites, unpinned curve defaults for automatic `X25519MLKEM768` negotiation, and ECDSA P-384 + SHA-384 self-signed certificates (365-day lifetime)
-
-For the complete agency guidance mapping (NSA CNSA 2.0, NIST FIPS 203/204/205 & IR 8547, CISA, BSI, NCSC), cryptographic inventory, operator migration guide, and 2026–2033 roadmap, see [Post-Quantum Security Posture](post-quantum-security.md) and [ADR-0007](adr/ADR-0007-post-quantum-cryptography-posture.md).
+- **Why & what we are waiting on:** [About DarkPipe's post-quantum security posture](post-quantum-security.md)
+- **Step-by-step operator tasks:** [How to enable and verify post-quantum encryption](how-to/harden-post-quantum-security.md)
+- **Algorithms, parameters & telemetry:** [Cryptography and TLS reference](reference/cryptography.md)
+- **Architectural decision record:** [ADR-0007](adr/ADR-0007-post-quantum-cryptography-posture.md)
 
 ## Email Authentication
 
