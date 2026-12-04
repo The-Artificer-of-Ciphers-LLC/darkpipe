@@ -8,7 +8,7 @@
 # Requirements:
 #   - Docker 27+ (for build tests)
 #   - python3 (for YAML/XML validation)
-#   - Go 1.24+ (for setup tool compilation)
+#   - Go 1.27+ (for setup tool compilation)
 #   - xmllint (for XML validation)
 
 set -euo pipefail

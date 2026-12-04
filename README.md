@@ -3,7 +3,7 @@
 **Your email. Your hardware. Your rules.**
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%203.0-blue.svg)](LICENSE)
-[![Go Version](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go)](go.mod)
+[![Go Version](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go)](go.mod)
 [![GitHub Release](https://img.shields.io/github/v/release/The-Artificer-of-Ciphers-LLC/darkpipe)](https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/releases)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/The-Artificer-of-Ciphers-LLC/darkpipe/release.yml)](https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/actions)
 [![Platform Support](https://img.shields.io/badge/platform-linux%2Famd64%20%7C%20linux%2Farm64-lightgrey)](deploy/platform-guides/)

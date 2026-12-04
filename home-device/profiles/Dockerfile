@@ -3,7 +3,7 @@
 # Build context: repository root (.)
 
 # Stage 1: Builder
-ARG GO_IMAGE=golang:1.26-alpine
+ARG GO_IMAGE=golang:1.27-alpine
 ARG BASE_IMAGE=alpine:latest
 FROM ${GO_IMAGE} AS builder
 
