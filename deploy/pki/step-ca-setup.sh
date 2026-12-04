@@ -82,6 +82,9 @@ chown "$STEP_USER":"$STEP_USER" "$CERT_DIR"
 chmod 700 "$CERT_DIR"
 
 # ── Initialise CA ───────────────────────────────────────────────────────────
+# CNSA 2.0 transitional posture: leaf certificates issued by this CA should use
+# ECDSA P-384 (`step ca certificate ... --kty EC --crv P-384`) until Smallstep
+# step-ca and ACME provisioners support NIST FIPS 204 ML-DSA-87 signatures.
 CA_PASSWORD_FILE="/home/$STEP_USER/.step/secrets/password"
 if [[ ! -f "$CA_PASSWORD_FILE" ]]; then
   sudo -u "$STEP_USER" -H mkdir -p "/home/$STEP_USER/.step/secrets"
@@ -153,6 +156,11 @@ echo "  CA fingerprint: $CA_FINGERPRINT"
 echo ""
 echo "  Bootstrap clients with:"
 echo "    step ca bootstrap --ca-url https://${CA_DNS}${CA_ADDRESS} --fingerprint $CA_FINGERPRINT"
+echo ""
+echo "  Issue CNSA 2.0 transitional P-384 leaf certificates with:"
+echo "    step ca certificate <common-name> <cert.pem> <key.pem> --ca-url https://${CA_DNS}${CA_ADDRESS} --kty EC --crv P-384"
+echo ""
+echo "  (Note: Migrate leaf and CA keys to ML-DSA-87 / FIPS 204 once step-ca supports it.)"
 echo ""
 echo "  Enable certificate renewal for a service:"
 echo "    systemctl enable --now cert-renewer@<service-name>.timer"

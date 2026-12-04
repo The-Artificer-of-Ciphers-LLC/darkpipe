@@ -6,9 +6,9 @@
 // DarkPipe's alternative transport. The server requires mutual TLS -- every
 // connecting client must present a certificate signed by the same internal CA.
 //
-// TLS configuration deliberately relies on Go's defaults for cipher suites
-// so that TLS 1.3 (including post-quantum key exchange in Go 1.24+) is
-// negotiated automatically.
+// TLS configuration strictly enforces TLS 1.3 and NIST FIPS 203 ML-KEM hybrid
+// key exchange (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768),
+// rejecting TLS 1.2 and classical-only key exchange downgrades.
 package server
 
 import (
@@ -59,8 +59,15 @@ func NewServer(listenAddr, caCertPath, serverCertPath, serverKeyPath string) (*S
 		Certificates: []tls.Certificate{serverCert},
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		ClientCAs:    clientCAs,
-		MinVersion:   tls.VersionTLS12,
-		// Cipher suites left as default -- Go negotiates TLS 1.3 automatically.
+		MinVersion:   tls.VersionTLS13,
+		// Strictly enforce TLS 1.3 + NIST FIPS 203 ML-KEM hybrid key exchange;
+		// disallow TLS 1.2 and classical-only key exchange downgrades.
+		CurvePreferences: []tls.CurveID{
+			tls.MLKEM1024,
+			tls.SecP384r1MLKEM1024,
+			tls.X25519MLKEM768,
+			tls.SecP256r1MLKEM768,
+		},
 	}
 
 	return &Server{

@@ -57,8 +57,15 @@ func NewClient(serverAddr, caCertPath, clientCertPath, clientKeyPath string) (*C
 	tlsConfig := &tls.Config{
 		Certificates: []tls.Certificate{clientCert},
 		RootCAs:      rootCAs,
-		MinVersion:   tls.VersionTLS12,
-		// Cipher suites left as default -- Go negotiates TLS 1.3 automatically.
+		MinVersion:   tls.VersionTLS13,
+		// Strictly enforce TLS 1.3 + NIST FIPS 203 ML-KEM hybrid key exchange;
+		// disallow TLS 1.2 and classical-only key exchange downgrades.
+		CurvePreferences: []tls.CurveID{
+			tls.MLKEM1024,
+			tls.SecP384r1MLKEM1024,
+			tls.X25519MLKEM768,
+			tls.SecP256r1MLKEM768,
+		},
 	}
 
 	return &Client{

@@ -6,6 +6,7 @@ package health
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"os"
 	"testing"
@@ -133,7 +134,7 @@ func TestCheck_MTLS_HealthyConnection(t *testing.T) {
 	tlsConfig := &tls.Config{
 		Certificates: []tls.Certificate{serverCert},
 		ClientAuth:   tls.NoClientCert, // Simplified for health check test.
-		MinVersion:   tls.VersionTLS12,
+		MinVersion:   tls.VersionTLS13,
 	}
 
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", tlsConfig)
@@ -172,14 +173,85 @@ func TestCheck_MTLS_HealthyConnection(t *testing.T) {
 	if status.Details["connection_latency"] == "" {
 		t.Fatal("expected connection_latency detail")
 	}
-	if status.Details["tls_version"] == "" {
-		t.Fatal("expected tls_version detail")
+	if status.Details["tls_version"] != "TLS 1.3" {
+		t.Fatalf("expected tls_version=\"TLS 1.3\", got %q", status.Details["tls_version"])
+	}
+	if status.Details["post_quantum"] != "true" {
+		t.Fatalf("expected post_quantum=\"true\", got %q", status.Details["post_quantum"])
+	}
+	if status.Details["tls_curve"] == "" {
+		t.Fatal("expected non-empty tls_curve detail")
 	}
 	if status.Details["server_cert_cn"] != "localhost" {
 		t.Fatalf("expected server_cert_cn=localhost, got %q", status.Details["server_cert_cn"])
 	}
-	t.Logf("mTLS health check passed: latency=%s, tls=%s",
-		status.Details["connection_latency"], status.Details["tls_version"])
+	t.Logf("mTLS health check passed: latency=%s, tls=%s, curve=%s, pq=%s",
+		status.Details["connection_latency"], status.Details["tls_version"],
+		status.Details["tls_curve"], status.Details["post_quantum"])
+}
+
+func TestCheck_MTLS_CNSA20_MLKEM1024_MLDSA87(t *testing.T) {
+	dir := t.TempDir()
+	certs := testutil.GenerateMLDSACertFiles(t, dir)
+
+	serverCert, err := tls.LoadX509KeyPair(certs.ServerCert, certs.ServerKey)
+	if err != nil {
+		t.Fatalf("load server cert: %v", err)
+	}
+
+	tlsConfig := &tls.Config{
+		Certificates:     []tls.Certificate{serverCert},
+		ClientAuth:       tls.NoClientCert,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.MLKEM1024},
+	}
+
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", tlsConfig)
+	if err != nil {
+		t.Fatalf("tls listen: %v", err)
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if tc, ok := conn.(*tls.Conn); ok {
+				tc.Handshake()
+			}
+			conn.Close()
+		}
+	}()
+
+	addr := ln.Addr().(*net.TCPAddr)
+	cfg := &MTLSConfig{
+		ServerAddr: addr.String(),
+		CACertPath: certs.CACert,
+		CertPath:   certs.ClientCert,
+		KeyPath:    certs.ClientKey,
+	}
+
+	status := Check(MTLS, cfg)
+	if !status.Healthy {
+		t.Fatalf("expected healthy mTLS connection, got error: %s", status.Error)
+	}
+	if status.Details["tls_version"] != "TLS 1.3" {
+		t.Fatalf("expected tls_version=\"TLS 1.3\", got %q", status.Details["tls_version"])
+	}
+	if status.Details["tls_curve"] != "MLKEM1024" {
+		t.Fatalf("expected tls_curve=\"MLKEM1024\", got %q", status.Details["tls_curve"])
+	}
+	if status.Details["post_quantum"] != "true" {
+		t.Fatalf("expected post_quantum=\"true\", got %q", status.Details["post_quantum"])
+	}
+	if status.Details["server_cert_sig_alg"] != x509.MLDSA87.String() {
+		t.Fatalf("expected server_cert_sig_alg=%q, got %q", x509.MLDSA87.String(), status.Details["server_cert_sig_alg"])
+	}
+	if status.Details["post_quantum_auth"] != "true" {
+		t.Fatalf("expected post_quantum_auth=\"true\", got %q", status.Details["post_quantum_auth"])
+	}
 }
 
 func TestCheck_MTLS_CertExpiryCheck(t *testing.T) {

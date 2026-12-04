@@ -39,7 +39,7 @@ func startTestServer(t *testing.T, certs testutil.CertFiles, handler func(net.Co
 		Certificates: []tls.Certificate{serverCert},
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		ClientCAs:    clientCAs,
-		MinVersion:   tls.VersionTLS12,
+		MinVersion:   tls.VersionTLS13,
 	}
 
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
@@ -125,6 +125,134 @@ func TestConnect_Success(t *testing.T) {
 	state := conn.ConnectionState()
 	if !state.HandshakeComplete {
 		t.Error("expected handshake to be complete")
+	}
+	if state.Version != tls.VersionTLS13 {
+		t.Fatalf("negotiated version = 0x%04x, want TLS 1.3 (0x%04x)", state.Version, tls.VersionTLS13)
+	}
+	if !isPQC(state.CurveID) {
+		t.Fatalf("negotiated non-PQC curve %v", state.CurveID)
+	}
+}
+
+func isPQC(curve tls.CurveID) bool {
+	switch curve {
+	case tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768:
+		return true
+	default:
+		return false
+	}
+}
+
+func startCustomTestServer(t *testing.T, certs testutil.CertFiles, tlsCfg *tls.Config) (net.Addr, <-chan error) {
+	t.Helper()
+
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+
+	errCh := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			errCh <- err
+			return
+		}
+		defer conn.Close()
+		errCh <- conn.(*tls.Conn).Handshake()
+	}()
+
+	return ln.Addr(), errCh
+}
+
+func loadCustomServerTLSConfig(t *testing.T, certs testutil.CertFiles) *tls.Config {
+	t.Helper()
+
+	caPEM, err := os.ReadFile(certs.CACert)
+	if err != nil {
+		t.Fatalf("read CA cert: %v", err)
+	}
+	clientCAs := x509.NewCertPool()
+	clientCAs.AppendCertsFromPEM(caPEM)
+
+	serverCert, err := tls.LoadX509KeyPair(certs.ServerCert, certs.ServerKey)
+	if err != nil {
+		t.Fatalf("load server cert: %v", err)
+	}
+
+	return &tls.Config{
+		Certificates: []tls.Certificate{serverCert},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    clientCAs,
+	}
+}
+
+func TestConnect_RejectsTLS12Server(t *testing.T) {
+	dir := t.TempDir()
+	certs := testutil.GenerateCertFiles(t, dir)
+
+	srvCfg := loadCustomServerTLSConfig(t, certs)
+	srvCfg.MinVersion = tls.VersionTLS12
+	srvCfg.MaxVersion = tls.VersionTLS12
+
+	addr, srvErrCh := startCustomTestServer(t, certs, srvCfg)
+
+	c, err := NewClient(addr.String(), certs.CACert, certs.ClientCert, certs.ClientKey)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	conn, err := c.Connect(ctx)
+	if err == nil {
+		conn.Close()
+		t.Fatal("expected client to reject TLS 1.2-only server, but Connect succeeded")
+	}
+
+	select {
+	case srvErr := <-srvErrCh:
+		if srvErr == nil {
+			t.Fatal("expected server handshake error for TLS 1.2-only server, got nil")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for server handshake error")
+	}
+}
+
+func TestConnect_RejectsClassicalOnlyTLS13Server(t *testing.T) {
+	dir := t.TempDir()
+	certs := testutil.GenerateCertFiles(t, dir)
+
+	srvCfg := loadCustomServerTLSConfig(t, certs)
+	srvCfg.MinVersion = tls.VersionTLS13
+	srvCfg.CurvePreferences = []tls.CurveID{tls.X25519}
+
+	addr, srvErrCh := startCustomTestServer(t, certs, srvCfg)
+
+	c, err := NewClient(addr.String(), certs.CACert, certs.ClientCert, certs.ClientKey)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	conn, err := c.Connect(ctx)
+	if err == nil {
+		conn.Close()
+		t.Fatal("expected client to reject classical-only TLS 1.3 server, but Connect succeeded")
+	}
+
+	select {
+	case srvErr := <-srvErrCh:
+		if srvErr == nil {
+			t.Fatal("expected server handshake error for classical-only TLS 1.3 server, got nil")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for server handshake error")
 	}
 }
 
@@ -225,5 +353,50 @@ func TestMaintainConnection_RespectsContextCancellation(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("MaintainConnection did not return after context cancellation")
+	}
+}
+
+func TestClient_CNSA20_MLKEM1024_MLDSA87(t *testing.T) {
+	dir := t.TempDir()
+	certs := testutil.GenerateMLDSACertFiles(t, dir)
+
+	srvCfg := loadCustomServerTLSConfig(t, certs)
+	srvCfg.MinVersion = tls.VersionTLS13
+	srvCfg.CurvePreferences = []tls.CurveID{tls.MLKEM1024}
+
+	addr, srvErrCh := startCustomTestServer(t, certs, srvCfg)
+
+	c, err := NewClient(addr.String(), certs.CACert, certs.ClientCert, certs.ClientKey)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	conn, err := c.Connect(ctx)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer conn.Close()
+
+	state := conn.ConnectionState()
+	if state.Version != tls.VersionTLS13 {
+		t.Fatalf("negotiated version = 0x%04x, want TLS 1.3 (0x%04x)", state.Version, tls.VersionTLS13)
+	}
+	if state.CurveID != tls.MLKEM1024 {
+		t.Fatalf("negotiated curve = %v, want %v", state.CurveID, tls.MLKEM1024)
+	}
+	if len(state.PeerCertificates) == 0 || state.PeerCertificates[0].SignatureAlgorithm != x509.MLDSA87 {
+		t.Fatalf("peer cert sig alg = %v, want %v", state.PeerCertificates[0].SignatureAlgorithm, x509.MLDSA87)
+	}
+
+	select {
+	case srvErr := <-srvErrCh:
+		if srvErr != nil {
+			t.Fatalf("server handshake error: %v", srvErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for server handshake")
 	}
 }

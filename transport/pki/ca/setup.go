@@ -82,6 +82,9 @@ func InitCA(cfg CAConfig) error {
 // It shells out to `step ca certificate` which connects to caURL, authenticates
 // via the configured provisioner, and writes the signed cert and private key to
 // certPath and keyPath respectively.
+//
+// Certificates are requested with ECDSA P-384 (--kty EC --crv P-384) for
+// CNSA 2.0 transitional compliance, ahead of future ML-DSA-87 (FIPS 204) adoption.
 func IssueCertificate(caURL, commonName, certPath, keyPath string) error {
 	stepBin, err := exec.LookPath("step")
 	if err != nil {
@@ -94,6 +97,8 @@ func IssueCertificate(caURL, commonName, certPath, keyPath string) error {
 		certPath,
 		keyPath,
 		"--ca-url", caURL,
+		"--kty", "EC",
+		"--crv", "P-384",
 		"--force",
 	)
 	cmd.Stderr = &stderr
