@@ -97,6 +97,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          token: ${{ secrets.UPSTREAM_WATCH_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Update upstream containers manifest
         env:
@@ -111,7 +113,7 @@ jobs:
 
       - name: Open or update upstream container PR
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.UPSTREAM_WATCH_TOKEN || secrets.GITHUB_TOKEN }}
           SECURITY_UPDATES: ${{ needs.check-upstream.outputs.security_updates }}
         run: |
           if git diff --quiet deploy/upstream-containers.json; then

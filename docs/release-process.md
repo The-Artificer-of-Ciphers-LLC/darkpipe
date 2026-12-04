@@ -108,6 +108,8 @@ Hardcoded container version pins quickly go stale, leaving users exposed to know
 2. **Multi-Arch Upstream Validation:** Validates that the latest upstream container images still build cleanly for both `linux/amd64` and `linux/arm64`.
 3. **Automated Advisory PRs:** When new vulnerabilities or upstream updates are detected, the workflow opens a PR labeled `security` and `point-release` containing upstream changelog highlights and Trivy findings.
 
+> **Note on `CI Gate` for automated PRs:** `upstream-watch.yml` uses `secrets.UPSTREAM_WATCH_TOKEN` when configured, falling back to `secrets.GITHUB_TOKEN`. Because GitHub Actions does not trigger `pull_request` workflows from `GITHUB_TOKEN`, if `UPSTREAM_WATCH_TOKEN` is not set, close and reopen the generated PR (or push an empty commit) so `CI Gate` runs before merging.
+
 ### Maintainer Point-Release Checklist
 
 When a `security` / `point-release` PR is opened (or an urgent CVE is reported):

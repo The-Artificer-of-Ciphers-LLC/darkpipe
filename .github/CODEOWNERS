@@ -1,0 +1,9 @@
+# Default repository owner
+* @trek-e
+
+# Critical workflows, deployment, and container infrastructure
+/.github/ @trek-e
+/deploy/ @trek-e
+/cloud-relay/ @trek-e
+/home-device/ @trek-e
+/scripts/ @trek-e
