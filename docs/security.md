@@ -1,6 +1,11 @@
 # DarkPipe Security
 
-This document describes DarkPipe's security model, threat model, encryption mechanisms, and vulnerability reporting process.
+This document provides a concise overview of DarkPipe's security model, threat model, container hardening, and vulnerability reporting process. For post-quantum cryptography details, see:
+
+- [About DarkPipe's post-quantum security posture](post-quantum-security.md) (Explanation)
+- [How to enable and verify post-quantum encryption](how-to/harden-post-quantum-security.md) (How-to)
+- [Cryptography and TLS reference](reference/cryptography.md) (Reference)
+- [ADR-0007: Post-Quantum Cryptography Posture](adr/ADR-0007-post-quantum-cryptography-posture.md) (Decision record)
 
 ## Security Model
 
@@ -161,7 +166,7 @@ DarkPipe supports two transport security options: WireGuard (recommended) or mTL
 
 #### WireGuard Transport
 
-**Protocol:** WireGuard (ChaCha20-Poly1305 encryption, Curve25519 key exchange)
+**Protocol:** WireGuard (ChaCha20-Poly1305 encryption, Curve25519 key exchange, optional 256-bit `PresharedKey` for symmetric post-quantum resistance)
 
 **Architecture:**
 - Full tunnel VPN between cloud and home
@@ -173,33 +178,32 @@ DarkPipe supports two transport security options: WireGuard (recommended) or mTL
 - Each endpoint has a private key and public key
 - Keys generated during setup, not shared
 - No PKI needed (public key-based authentication)
+- **Post-quantum defense:** Supports a 256-bit `PresharedKey` or optional [Rosenpass](https://rosenpass.eu/) rotation (see [How to enable and verify post-quantum encryption](how-to/harden-post-quantum-security.md))
 
 **Security Properties:**
 - Forward secrecy (ephemeral key exchange)
+- Symmetric quantum resistance against Harvest-Now, Decrypt-Later (when `PresharedKey` or Rosenpass is configured)
 - Replay protection
 - Identity hiding (encrypted handshake)
 - NAT traversal built-in
 
 #### mTLS Transport
 
-**Protocol:** Mutual TLS 1.3
+**Protocol:** Strict Mutual TLS 1.3 on Go 1.27.4 with FIPS 203 `MLKEM1024` and ML-KEM hybrid key exchange (TLS 1.2 and classical-only downgrades are rejected; see [Cryptography and TLS reference](reference/cryptography.md)).
 
 **Architecture:**
-- TCP connection with certificate-based mutual authentication
-- Both cloud relay and home device present certificates
-- Certificates issued by internal CA (step-ca)
+- TCP connection with certificate-based mutual authentication between cloud relay and home device
+- Internal PKI via pure-Go FIPS 204 `ML-DSA-87` (`transport/pki/ca`) or `step-ca` ECDSA P-384
+- PQC status reported in `transport/health`
 
 **Certificate Management:**
-- Internal CA (step-ca) runs on home device
-- Cloud relay certificate issued by internal CA
-- Home device certificate issued by internal CA
-- Automatic rotation (default: 30 days, configurable: 60/90 days)
+- Cloud relay and home device certificates issued by the internal CA
+- Automatic rotation (default: 30 days, configurable: 60/90 days) for `step-ca`
 
 **Security Properties:**
-- Forward secrecy (via TLS 1.3 key exchange)
-- Mutual authentication (both endpoints verify each other)
+- End-to-end NSA CNSA 2.0 alignment on the private mTLS backbone
+- Post-quantum forward secrecy and mutual authentication
 - No trusted third party (internal CA)
-- Certificate-based identity
 
 ### Mail Clients to DarkPipe
 
@@ -211,14 +215,15 @@ Two paths, both encrypted, but reaching different machines:
 
 **Mail protocols (IMAP, SMTP submission, CalDAV).** The relay does not proxy these ports into the tunnel, so clients connect **directly to the home device** at the `MAIL_HOSTNAME` address — its LAN address, or a public name with 993/587 forwarded if clients connect from outside the home network.
 
-**Protocol:** TLS 1.2+ (IMAPS port 993, SMTP submission 587/STARTTLS)
+**Protocol:** TLS 1.2+ with TLS 1.3 + PQC hybrid key exchange (`X25519MLKEM768`) negotiated automatically for capable clients (IMAPS port 993, SMTP submission 587/STARTTLS)
 
-**Certificates:** the home mail server's own — Stalwart generates a self-signed certificate by default (clients trust it once, or you mount a Let's Encrypt DNS-01 certificate for `MAIL_HOSTNAME`)
+**Certificates:** the home mail server's own — Stalwart, Maddy, and Postfix+Dovecot generate an **ECDSA P-384 + SHA-384** self-signed certificate with a 365-day crypto-agile lifetime by default (clients trust it once, or you mount a Let's Encrypt DNS-01 certificate for `MAIL_HOSTNAME`)
 
 **Configuration:**
 - TLS mandatory on IMAP (no plaintext IMAP on port 143)
 - SMTP submission requires STARTTLS or implicit TLS
-- Modern cipher suites only
+- AEAD + PFS high-strength cipher suites only (256-bit AEAD such as `TLS_AES_256_GCM_SHA384` prioritized; weak/legacy ciphers excluded)
+- TLS 1.2 preserved as minimum floor for external mail client compatibility
 
 **Autodiscovery (served over HTTPS by the relay):**
 - Thunderbird autoconfig at `autoconfig.example.com`
@@ -231,26 +236,26 @@ Two paths, both encrypted, but reaching different machines:
 
 When the home device is offline, the cloud relay queues mail encrypted on local disk or S3-compatible storage.
 
-**Encryption:** age (filippo.io/age) with X25519 recipient key
+**Encryption:** `age` (`filippo.io/age v1.3.2`) with post-quantum hybrid **ML-KEM-768 + X25519** recipient key (`AGE-SECRET-KEY-PQ-1...`); legacy X25519 key files remain readable during queue drain with a rotation warning
 
 **Process:**
 1. Mail arrives at cloud relay
 2. Home device is unreachable
-3. Mail encrypted with age using recipient public key
+3. Mail encrypted with `age` using the ML-KEM-768 + X25519 hybrid recipient public key
 4. Encrypted message written to disk (or S3 if overflow enabled)
 5. Original plaintext mail deleted from Postfix queue
 6. When home device reconnects, encrypted message is decrypted and delivered
 7. Encrypted message deleted after successful delivery
 
 **Key Management:**
-- age identity key generated during setup
-- Private key stored on cloud relay (in /data/queue-keys/identity)
+- `age` hybrid identity key generated during setup (`AGE-SECRET-KEY-PQ-1...`)
+- Private key stored on cloud relay (in `/data/queue-keys/identity`, mode `0600`)
 - Public key derived from identity
 - Keys never transmitted (generated locally on cloud relay)
 
 **Security Properties:**
 - Encrypted messages are safe to store on disk or S3
-- Encryption is resistant to quantum attacks (X25519)
+- Post-quantum hybrid encryption (NIST FIPS 203 ML-KEM-768 + X25519) protects queued mail against Harvest-Now, Decrypt-Later attacks
 - No key escrow (only cloud relay can decrypt)
 
 **Note:** Offline queue encryption does NOT provide end-to-end encryption. The cloud relay can decrypt messages (it must, to deliver them). For E2EE, use PGP or S/MIME at the application layer.
@@ -270,6 +275,15 @@ Mail storage encryption depends on your mail server configuration and underlying
 - **Stalwart:** Stores mail in data directory, supports database encryption (configure in config.toml)
 - **Maddy:** Stores mail in maildir format, no built-in encryption (use filesystem encryption)
 - **Postfix+Dovecot:** Stores mail in maildir format, no built-in encryption (use filesystem encryption)
+
+## Post-Quantum Cryptography
+
+DarkPipe defends against **Harvest-Now, Decrypt-Later (HNDL)** attacks by hardening confidentiality and key-exchange layers immediately (`age` `ML-KEM-768 + X25519` offline queue, strict TLS 1.3 `MLKEM1024` / `ML-DSA-87` private mTLS, 256-bit WireGuard `PresharedKey`, and 256-bit AEAD / unpinned curves on perimeter TLS) while preserving external email interoperability:
+
+- **Why & what we are waiting on:** [About DarkPipe's post-quantum security posture](post-quantum-security.md)
+- **Step-by-step operator tasks:** [How to enable and verify post-quantum encryption](how-to/harden-post-quantum-security.md)
+- **Algorithms, parameters & telemetry:** [Cryptography and TLS reference](reference/cryptography.md)
+- **Architectural decision record:** [ADR-0007](adr/ADR-0007-post-quantum-cryptography-posture.md)
 
 ## Email Authentication
 
@@ -568,6 +582,6 @@ Security updates are released as patch/point versions (e.g., `vX.Y.(Z+1)`), driv
 
 ---
 
-Last Updated: 2026-11-23
+Last Updated: 2026-12-04
 
 License: AGPLv3 - See [LICENSE](../LICENSE)

@@ -238,10 +238,10 @@ Mail server formats are not identical. Switching requires:
 **Transport is encrypted. At-rest encryption depends on your home device setup.**
 
 **What's encrypted:**
-- Internet to cloud relay: TLS (Let's Encrypt)
-- Cloud relay to home device: WireGuard or mTLS
-- Home device to mail clients: TLS (IMAPS/SMTPS)
-- Offline queue on cloud relay: age encryption
+- Internet to cloud relay: TLS (Let's Encrypt; Caddy negotiates TLS 1.3 `X25519MLKEM768`, Postfix uses unpinned OpenSSL 3.5+ curves)
+- Cloud relay to home device: WireGuard (with 256-bit `PresharedKey`) or strict TLS 1.3 mTLS (`ML-KEM-1024`/hybrids + `ML-DSA-87`/ECDSA P-384)
+- Home device to mail clients: TLS (IMAPS/SMTPS, AEAD-256 prioritized; self-signed ECDSA P-384 365-day cert by default)
+- Offline queue on cloud relay: `age` ML-KEM-768+X25519 hybrid encryption
 
 **Additional security hardening:**
 - All containers run with dropped Linux capabilities and read-only filesystems
@@ -257,6 +257,23 @@ Mail server formats are not identical. Switching requires:
 - DarkPipe is about storage sovereignty, not content encryption
 
 **Recommendation:** Enable full-disk encryption (LUKS, FileVault) on your home device for at-rest encryption.
+
+### Is DarkPipe quantum-safe? What are we still waiting on?
+
+**DarkPipe already protects against harvest-now, decrypt-later (HNDL) attacks on its private backbone and offline queue, while public internet mail remains constrained by external ecosystem adoption.**
+
+**Implemented protections:**
+- **Offline queue:** `age` ML-KEM-768+X25519 hybrid encryption (`AGE-SECRET-KEY-PQ-1...`, with legacy X25519 read fallback for draining old queues)
+- **Cloud ↔ Home transport:** WireGuard with a 256-bit `PresharedKey`, and strict TLS 1.3 mTLS with `ML-KEM-1024`/hybrids + `ML-DSA-87`/ECDSA P-384 internal PKI
+- **Public and client TLS:** Caddy TLS 1.3 `X25519MLKEM768`, unpinned OpenSSL 3.5+ curves with AEAD-256 prioritization on mail servers, and 365-day ECDSA P-384 self-signed certs
+
+**What we are still waiting on (external ecosystem blockers & next phases):**
+- **Public ACME `ML-DSA` certificates:** Let's Encrypt and public CAs do not yet issue post-quantum X.509 certificates
+- **PQC DKIM:** Outbound DKIM signing in Rspamd remains RSA-2048 until the IETF standardizes post-quantum DKIM
+- **Remote MTA `ML-KEM` rollout:** Port 25 preserves TLS 1.2 fallback because most internet mail servers do not yet support TLS 1.3 `ML-KEM`
+- **Rosenpass & MTA-STS/DANE automation:** Automated Rosenpass sidecar Compose integration for continuous WireGuard PSK rotation and `dns-setup` automation for MTA-STS, TLS-RPT, and DANE TLSA records
+
+See [Post-Quantum Security](post-quantum-security.md) for the full posture and roadmap, [Cryptography Reference](reference/cryptography.md) for algorithm specs, and [How to Harden Post-Quantum Security](how-to/harden-post-quantum-security.md) for key rotation and verification steps.
 
 ### What happens if my VPS is compromised?
 
@@ -288,7 +305,7 @@ Mail server formats are not identical. Switching requires:
 
 **How it works:**
 1. Cloud relay detects home device is offline
-2. Mail encrypted with age (filippo.io/age) using recipient key
+2. Mail encrypted with `age` (`filippo.io/age`) using the relay's ML-KEM-768+X25519 hybrid public key
 3. Encrypted mail stored on disk or S3-compatible storage
 4. When home device reconnects, queue drains automatically
 5. Encrypted mail deleted after successful delivery
