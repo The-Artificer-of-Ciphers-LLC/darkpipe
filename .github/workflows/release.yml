@@ -32,9 +32,9 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.26'
           cache: false
@@ -66,7 +66,7 @@ jobs:
         run: python3 scripts/check-upstream-containers.py --mode preflight --markdown-out upstream-report.md --json-out upstream-report.json
 
       - name: Upload upstream container report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: upstream-container-report
           path: upstream-report.md
@@ -87,9 +87,9 @@ jobs:
           - os: darwin
             arch: amd64
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.26'
           cache: false
@@ -103,7 +103,7 @@ jobs:
             ./cmd/darkpipe-setup/
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bin-darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }}
           path: deploy/setup/darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }}
@@ -123,9 +123,9 @@ jobs:
           - os: darwin
             arch: amd64
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.26'
           cache: false
@@ -138,7 +138,7 @@ jobs:
             ./dns/cmd/dns-setup/
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bin-dns-setup-${{ matrix.os }}-${{ matrix.arch }}
           path: dns-setup-${{ matrix.os }}-${{ matrix.arch }}
@@ -158,9 +158,9 @@ jobs:
           - os: darwin
             arch: amd64
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.26'
           cache: false
@@ -174,7 +174,7 @@ jobs:
             ./cmd/profile-server/
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bin-profile-server-${{ matrix.os }}-${{ matrix.arch }}
           path: home-device/profiles/profile-server-${{ matrix.os }}-${{ matrix.arch }}
@@ -195,7 +195,7 @@ jobs:
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_call' && inputs.publish) }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Download binary release artifacts
         uses: actions/download-artifact@v8

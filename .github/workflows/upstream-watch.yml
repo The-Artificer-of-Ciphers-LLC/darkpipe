@@ -18,7 +18,7 @@ jobs:
       updates_available: ${{ steps.check.outputs.updates_available }}
       security_updates: ${{ steps.check.outputs.security_updates }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Check upstream containers and changelogs
         id: check
@@ -39,7 +39,7 @@ jobs:
           "
 
       - name: Upload upstream container report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: upstream-container-report
           path: upstream-report.md
@@ -96,7 +96,7 @@ jobs:
     needs: [check-upstream, validate-latest-builds]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           token: ${{ secrets.UPSTREAM_WATCH_TOKEN || secrets.GITHUB_TOKEN }}
 
