@@ -23,10 +23,10 @@ Adopt a threat-prioritized, defense-in-depth post-quantum cryptography posture t
    - Retain backwards-compatible loading of legacy `X25519Identity` key files (`age.ParseX25519Identity`) with a startup warning (without logging paths or key material) so operators can drain existing queues before rotating keys.
 
 2. **Private Cloud ↔ Home mTLS Transport (`transport/mtls`, `transport/health`, `transport/pki`)**:
-   - Enforce **strict TLS 1.3** (`MinVersion: tls.VersionTLS13`) with NIST FIPS 203 ML-KEM hybrid `CurvePreferences`: `tls.SecP384r1MLKEM1024`, `tls.X25519MLKEM768`, and `tls.SecP256r1MLKEM768` (compatible with Go 1.26; `tls.MLKEM1024` is deferred until Go 1.27+).
+   - Run on **Go 1.27.4**, enforcing **strict TLS 1.3** (`MinVersion: tls.VersionTLS13`) with pure FIPS 203 `tls.MLKEM1024` prioritized alongside hybrid `CurvePreferences`: `tls.MLKEM1024`, `tls.SecP384r1MLKEM1024`, `tls.X25519MLKEM768`, and `tls.SecP256r1MLKEM768`.
    - Reject TLS 1.2 and classical-only key exchange downgrades on this private link.
-   - Report `tls_curve` and `post_quantum` status in `transport/health`.
-   - Upgrade internal PKI (`step-ca`) and test certificates to **ECDSA P-384** as a CNSA 2.0 transitional baseline until ML-DSA-87 / composite X.509 certificates are supported across `step-ca` and Go `crypto/x509`.
+   - Report `tls_curve`, `post_quantum`, `server_cert_sig_alg`, and `post_quantum_auth` telemetry in `transport/health`.
+   - Support pure-Go FIPS 204 `ML-DSA-87` internal PKI certificate issuance (`transport/pki/ca`: `InitMLDSACA` + `IssueMLDSACertificate`) alongside `step-ca` ECDSA P-384, achieving end-to-end **NSA CNSA 2.0** alignment (`ML-KEM-1024` + `ML-DSA-87` + `AES-256-GCM-SHA384`) on the private mTLS backbone.
 
 3. **Cloud ↔ Home WireGuard Tunnel (`transport/wireguard`, `deploy/wireguard`)**:
    - Enable WireGuard's built-in 256-bit **`PresharedKey`** (`crypto/rand` 32-byte base64 PSK with `ValidatePreSharedKey` and conditional `[Peer]` rendering) to provide immediate symmetric quantum resistance against HNDL attacks.
@@ -34,7 +34,7 @@ Adopt a threat-prioritized, defense-in-depth post-quantum cryptography posture t
 
 4. **Perimeter & Mail Server TLS (`cloud-relay/postfix-config`, `cloud-relay/caddy`, `home-device/postfix-dovecot`, `home-device/maddy`, `home-device/stalwart`)**:
    - Enforce AEAD + PFS-only high-strength cipher suites prioritizing 256-bit AEAD (`TLS_AES_256_GCM_SHA384`, `high` cipher class) and exclude weak/legacy ciphers (`aNULL`, `eNULL`, `EXPORT`, `DES`, `RC4`, `MD5`, `PSK`, `kRSA`).
-   - Leave ECDH/KEM curve lists unpinned at OpenSSL 3.5+ / Go 1.26+ / Caddy 2.10+ system defaults so `X25519MLKEM768` (and newer hybrid curves) negotiate automatically without stripping future curves.
+   - Leave ECDH/KEM curve lists unpinned at OpenSSL 3.5+ / Go 1.27.4+ / Caddy 2.10+ system defaults so `X25519MLKEM768` (and newer hybrid curves) negotiate automatically without stripping future curves.
    - Upgrade self-signed mail server certificates to **ECDSA P-384 + SHA-384** with a **365-day** crypto-agile lifetime (down from RSA-2048 / 3650 days).
    - Add HTTP security headers (`Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`) on Caddy webmail/dashboard endpoints.
 
@@ -46,14 +46,14 @@ Adopt a threat-prioritized, defense-in-depth post-quantum cryptography posture t
 
 - **Immediate HNDL mitigation**: Offline queued mail, Cloud ↔ Home mTLS traffic, WireGuard tunnel traffic (with PSK), and PQC-capable HTTPS/SMTP/IMAP peers gain post-quantum confidentiality today.
 - **Zero-downtime queue upgrades**: Legacy X25519 `age` identities continue to decrypt queued messages until operators rotate to `AGE-SECRET-KEY-PQ-1` keys.
-- **Observability**: `transport/health` explicitly surfaces `tls_curve` and `post_quantum` status for mTLS links.
-- **Controlled link assumption on mTLS**: Both Cloud Relay and Home Device mTLS endpoints must run Go 1.26+ (or compatible TLS 1.3 + ML-KEM hybrid stack), as classical-only and TLS 1.2 clients are intentionally rejected on the private mTLS link.
-- **Deferred signature migration**: Public X.509 certificates (Let's Encrypt) and DKIM remain classical (ECDSA P-256/P-384 and RSA-2048) until upstream ACME, `step-ca`, Go `crypto/x509`, and IETF DKIM ecosystems ship standardized ML-DSA-87 / composite support.
+- **Observability**: `transport/health` explicitly surfaces `tls_curve`, `post_quantum`, `server_cert_sig_alg`, and `post_quantum_auth` status for mTLS links.
+- **Controlled link assumption on mTLS**: Both Cloud Relay and Home Device mTLS endpoints must run **Go 1.27.4+** (or a compatible TLS 1.3 + `MLKEM1024` / ML-KEM hybrid + `ML-DSA-87` stack), as classical-only and TLS 1.2 clients are intentionally rejected on the private mTLS link.
+- **Separated external signature migration**: While internal mTLS PKI supports pure-Go `ML-DSA-87` via `transport/pki/ca`, public X.509 certificates (ACME / Let's Encrypt) and DKIM remain classical (ECDSA P-256/P-384 and RSA-2048) until external ACME providers, `step-ca`, and IETF DKIM ecosystems ship standardized ML-DSA-87 / composite support.
 
 ## Rejected alternatives
 
-1. **Require pure (non-hybrid) ML-KEM-1024 immediately across all transports**:
-   - Rejected: `tls.MLKEM1024` is not available in Go 1.26, and pure PQC key exchange without a classical component violates CISA/BSI/NCSC hybrid transition guidance while breaking external interoperability.
+1. **Require pure (non-hybrid) ML-KEM-1024 across public/external transports**:
+   - Rejected: While Go 1.27.4 enables pure `tls.MLKEM1024` on DarkPipe's controlled private mTLS backbone, requiring pure PQC key exchange without a classical hybrid component on external transports would violate CISA/BSI/NCSC hybrid transition guidance and break external interoperability.
 2. **Enforce strict TLS 1.3 + ML-KEM on public port 25 SMTP and client IMAP/submission**:
    - Rejected: Would silently drop or bounce legitimate mail from external MTAs and older mail clients that only support TLS 1.2 or classical ECDHE.
 3. **Migrate DKIM to experimental PQC algorithms before IETF standardization**:
@@ -62,6 +62,6 @@ Adopt a threat-prioritized, defense-in-depth post-quantum cryptography posture t
 ## Verification
 
 - **Offline queue (`age` ML-KEM-768 + X25519)**: `go test -race -count=1 ./cloud-relay/relay/queue/...` verifies `AGE-SECRET-KEY-PQ-1` generation, encrypt/decrypt roundtrips, and legacy X25519 key compatibility.
-- **mTLS strict TLS 1.3 + ML-KEM hybrid**: `go test -race -count=1 ./transport/...` verifies `tls.VersionTLS13` + post-quantum curve negotiation, rejection of TLS 1.2-only and classical-only TLS 1.3 peers, and `transport/health` `tls_curve` / `post_quantum` reporting.
+- **mTLS strict TLS 1.3 + CNSA 2.0 (`ML-KEM-1024` + `ML-DSA-87`)**: `go test -race -count=1 ./transport/...` verifies `tls.VersionTLS13` + `tls.MLKEM1024` and ML-KEM hybrid curve negotiation, `transport/pki/ca` (`InitMLDSACA`, `IssueMLDSACertificate`) `ML-DSA-87` certificate issuance and chain verification, rejection of TLS 1.2-only and classical-only TLS 1.3 peers, and `transport/health` `tls_curve` / `post_quantum` / `server_cert_sig_alg` / `post_quantum_auth` reporting.
 - **WireGuard PSK**: `go test -race -count=1 ./transport/wireguard/...` and `bash -n deploy/wireguard/cloud-setup.sh deploy/wireguard/home-setup.sh` verify 256-bit PSK generation, validation, and `[Peer]` rendering.
 - **Perimeter & mail server TLS**: `bash scripts/verify-container-security.sh`, `bash -n home-device/postfix-dovecot/entrypoint.sh home-device/maddy/entrypoint-wrapper.sh`, and `openssl s_client -tls1_3 -groups X25519MLKEM768` confirm PQC hybrid negotiation on live endpoints.

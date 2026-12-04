@@ -184,23 +184,24 @@ DarkPipe supports two transport security options: WireGuard (recommended) or mTL
 
 #### mTLS Transport
 
-**Protocol:** Strict Mutual TLS 1.3 with NIST FIPS 203 ML-KEM hybrid key exchange (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `SecP256r1MLKEM768`; TLS 1.2 and classical-only downgrades are rejected)
+**Protocol:** Strict Mutual TLS 1.3 on **Go 1.27.4** with pure NIST FIPS 203 `tls.MLKEM1024` and ML-KEM hybrid key exchange (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `SecP256r1MLKEM768`; TLS 1.2 and classical-only downgrades are rejected)
 
 **Architecture:**
 - TCP connection with certificate-based mutual authentication
 - Both cloud relay and home device present certificates
-- Certificates issued by internal CA (step-ca)
-- `transport/health` reports `tls_version`, `tls_curve`, and `post_quantum` status
+- Certificates issued by internal PKI: pure-Go FIPS 204 `ML-DSA-87` (`transport/pki/ca`: `InitMLDSACA` + `IssueMLDSACertificate`) alongside `step-ca` ECDSA P-384
+- `transport/health` reports `tls_version`, `tls_curve`, `post_quantum`, `server_cert_sig_alg`, and `post_quantum_auth` status
 
 **Certificate Management:**
-- Internal CA (step-ca) runs on home device (ECDSA P-384 transitional baseline)
+- Internal PKI supports pure-Go `ML-DSA-87` CA/leaf issuance (`transport/pki/ca`) alongside `step-ca` ECDSA P-384 on the home device
 - Cloud relay certificate issued by internal CA
 - Home device certificate issued by internal CA
 - Automatic rotation (default: 30 days, configurable: 60/90 days)
 
 **Security Properties:**
-- Post-quantum hybrid forward secrecy (via TLS 1.3 + FIPS 203 ML-KEM)
-- Mutual authentication (both endpoints verify each other)
+- End-to-end NSA CNSA 2.0 alignment (`ML-KEM-1024` + `ML-DSA-87` + `AES-256-GCM-SHA384`) on the private mTLS backbone
+- Post-quantum forward secrecy (via TLS 1.3 + `tls.MLKEM1024` / FIPS 203 ML-KEM hybrids)
+- Post-quantum mutual authentication (`ML-DSA-87` or ECDSA P-384)
 - No trusted third party (internal CA)
 - Certificate-based identity
 
@@ -280,7 +281,7 @@ Mail storage encryption depends on your mail server configuration and underlying
 DarkPipe defends against **Harvest-Now, Decrypt-Later (HNDL)** attacks by prioritizing post-quantum confidentiality and key-exchange upgrades across its internal and at-rest layers while preserving external email interoperability:
 
 - **Offline Queue at Rest:** `age` ML-KEM-768 + X25519 hybrid (`filippo.io/age v1.3.2`)
-- **Cloud ↔ Home mTLS:** Strict TLS 1.3 with NIST FIPS 203 ML-KEM hybrid curves (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `SecP256r1MLKEM768`) and ECDSA P-384 internal CA certificates
+- **Cloud ↔ Home mTLS (Go 1.27.4):** Strict TLS 1.3 with pure NIST FIPS 203 `tls.MLKEM1024` alongside ML-KEM hybrid curves (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `SecP256r1MLKEM768`), pure-Go FIPS 204 `ML-DSA-87` internal PKI (`transport/pki/ca`: `InitMLDSACA` + `IssueMLDSACertificate`) alongside `step-ca` ECDSA P-384 for end-to-end NSA CNSA 2.0 alignment (`ML-KEM-1024` + `ML-DSA-87` + `AES-256-GCM-SHA384`), and `transport/health` telemetry (`tls_curve`, `post_quantum`, `server_cert_sig_alg`, `post_quantum_auth`)
 - **Cloud ↔ Home WireGuard:** 256-bit `PresharedKey` symmetric quantum resistance + optional Rosenpass sidecar
 - **Perimeter & Mail Server TLS:** 256-bit AEAD-prioritized cipher suites, unpinned curve defaults for automatic `X25519MLKEM768` negotiation, and ECDSA P-384 + SHA-384 self-signed certificates (365-day lifetime)
 
