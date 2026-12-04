@@ -106,6 +106,30 @@ Internet ──> Cloud Relay (VPS) ──[WireGuard/mTLS]──> Home Device (yo
 - Email aliases and catch-all addresses
 - User management via mail server admin interfaces
 
+## Status
+
+DarkPipe is young: development started in February 2026 and one maintainer builds it. This section says what the repository's automated checks cover and what they don't, so you know what you're trusting with your email.
+
+**Checked on every pull request (CI):**
+
+- `go vet` and the unit tests for all three Go modules (87 test files across 53 packages).
+- Every container image (cloud relay, Stalwart, Maddy, Postfix + Dovecot, profile server) builds with Podman, and the Docker Compose files and Podman and SELinux overlays validate.
+- Container security, log redaction, runtime compatibility and upstream image checks.
+- Dry runs of the infrastructure and device connectivity validators. These test the validation tooling, not a live deployment.
+- The website builds.
+
+**Checked on every release:** `darkpipe-setup`, `dns-setup` and `profile-server` build for Linux and macOS on amd64 and arm64, with SHA256 checksums, and the container images are published to GHCR for linux/amd64 and linux/arm64.
+
+**Not covered by automated tests yet:**
+
+- A full mail round trip between a real VPS, a home device and outside mail providers. The procedure is in [Mail round-trip testing](docs/validation/mail-roundtrip.md); no recorded run is published in the repository yet.
+- The integration suites in [`tests/`](tests/) (device profiles, monitoring, migration). They need running services and aren't part of CI.
+- Mail clients and device onboarding. The last [device connectivity report](docs/validation/device-connectivity-report.md) (March 2026) couldn't run because its test domain had no DNS records.
+- Specific VPS providers. None in the [VPS providers guide](docs/vps-providers.md) is marked as tested.
+- The platform guides below, and arm64 in general: CI runs on x86-64 Linux only, so arm64 images are built but not exercised.
+
+If you run DarkPipe on a setup that isn't listed here, please say what worked and what didn't in [GitHub Discussions](https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/discussions).
+
 ## Quick Start
 
 This is the one recommended path from nothing to sending and receiving real email: a cloud relay on a VPS, an encrypted WireGuard tunnel, and the default stack (Stalwart + SnappyMail) on a home device. Every choice below is a default. [Deployment options and details](docs/quickstart.md) covers everything this path leaves out (other mail servers, mTLS, Podman, manual DNS, monitoring) and has the [troubleshooting](docs/quickstart.md#troubleshooting) steps.
