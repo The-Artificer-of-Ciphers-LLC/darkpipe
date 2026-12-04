@@ -220,9 +220,9 @@ func openAppPasswordStore(cfg Config) (apppassword.Store, string, error) {
 	case "stalwart":
 		return store, "Using Stalwart app password store", nil
 	case "dovecot", "postfix-dovecot":
-		return store, fmt.Sprintf("Using Dovecot app password store (path: %s)", cfg.AppPasswordStorePath), nil
+		return store, "Using Dovecot app password store", nil
 	case "maddy":
-		return store, fmt.Sprintf("Using Maddy app password store (path: %s)", cfg.AppPasswordStorePath), nil
+		return store, "Using Maddy app password store", nil
 	default:
 		return store, fmt.Sprintf("Using %s app password store", cfg.MailServerType), nil
 	}
