@@ -173,17 +173,24 @@ func newProfileRuntime(cfg profileRuntimeConfig) (*profileRuntime, error) {
 }
 
 func newAppPasswordStore(mailServerType, storePath string) (apppassword.Store, string, error) {
+	store, err := apppassword.Open(apppassword.Config{
+		Backend:   mailServerType,
+		StorePath: storePath,
+		Stalwart:  apppassword.LoadStalwartConfigFromEnv(),
+	})
+	if err != nil {
+		return nil, "", err
+	}
+
 	switch mailServerType {
 	case "stalwart":
-		return apppassword.NewStalwartStore(), "Using Stalwart app password store", nil
-	case "dovecot":
-		return apppassword.NewDovecotStore(storePath), fmt.Sprintf("Using Dovecot app password store (path: %s)", storePath), nil
+		return store, "Using Stalwart app password store", nil
+	case "dovecot", "postfix-dovecot":
+		return store, fmt.Sprintf("Using Dovecot app password store (path: %s)", storePath), nil
 	case "maddy":
-		return apppassword.NewMaddyStore(storePath), fmt.Sprintf("Using Maddy app password store (path: %s)", storePath), nil
-	case "postfix-dovecot":
-		return apppassword.NewDovecotStore(storePath), fmt.Sprintf("Using Dovecot app password store (path: %s)", storePath), nil
+		return store, fmt.Sprintf("Using Maddy app password store (path: %s)", storePath), nil
 	default:
-		return nil, "", fmt.Errorf("unknown MAIL_SERVER_TYPE: %s (supported: stalwart, dovecot, maddy, postfix-dovecot)", mailServerType)
+		return store, fmt.Sprintf("Using %s app password store", mailServerType), nil
 	}
 }
 

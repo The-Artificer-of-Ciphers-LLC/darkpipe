@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -21,7 +20,34 @@ import (
 	"github.com/google/uuid"
 )
 
-const defaultStalwartMetadataPath = "/data/stalwart-app-passwords.json"
+const (
+	defaultStalwartBaseURL      = "http://stalwart:8080"
+	defaultStalwartMetadataPath = "/data/stalwart-app-passwords.json"
+)
+
+// StalwartConfig configures a StalwartStore instance.
+type StalwartConfig struct {
+	BaseURL       string
+	AdminUser     string
+	AdminPassword string
+	MetadataPath  string
+	Client        *http.Client
+}
+
+// LoadStalwartConfigFromEnv loads Stalwart configuration from environment variables.
+func LoadStalwartConfigFromEnv() StalwartConfig {
+	baseURL := os.Getenv("STALWART_BASE_URL")
+	if baseURL == "" {
+		baseURL = defaultStalwartBaseURL
+	}
+
+	return StalwartConfig{
+		BaseURL:       baseURL,
+		AdminUser:     os.Getenv("STALWART_ADMIN_USER"),
+		AdminPassword: os.Getenv("STALWART_ADMIN_PASSWORD"),
+		MetadataPath:  defaultStalwartMetadataPath,
+	}
+}
 
 // StalwartStore implements Store using Stalwart's REST API (/api/principal/{email}).
 type StalwartStore struct {
@@ -53,19 +79,32 @@ type stalwartMetadata struct {
 	Passwords []AppPassword `json:"passwords"`
 }
 
-// NewStalwartStore creates a Stalwart backend store.
+// NewStalwartStore creates a Stalwart backend store from environment variables.
 func NewStalwartStore() *StalwartStore {
-	baseURL := os.Getenv("STALWART_BASE_URL")
+	return NewStalwartStoreWithConfig(LoadStalwartConfigFromEnv())
+}
+
+// NewStalwartStoreWithConfig creates a Stalwart backend store with explicit configuration.
+func NewStalwartStoreWithConfig(cfg StalwartConfig) *StalwartStore {
+	baseURL := cfg.BaseURL
 	if baseURL == "" {
-		baseURL = "http://stalwart:8080"
+		baseURL = defaultStalwartBaseURL
+	}
+	metadataPath := cfg.MetadataPath
+	if metadataPath == "" {
+		metadataPath = defaultStalwartMetadataPath
+	}
+	client := cfg.Client
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
 	}
 
 	return &StalwartStore{
 		BaseURL:       baseURL,
-		AdminUser:     os.Getenv("STALWART_ADMIN_USER"),
-		AdminPassword: os.Getenv("STALWART_ADMIN_PASSWORD"),
-		MetadataPath:  defaultStalwartMetadataPath,
-		Client:        &http.Client{Timeout: 10 * time.Second},
+		AdminUser:     cfg.AdminUser,
+		AdminPassword: cfg.AdminPassword,
+		MetadataPath:  metadataPath,
+		Client:        client,
 		records:       make(map[string]AppPassword),
 	}
 }
@@ -119,16 +158,7 @@ func (s *StalwartStore) saveMetadataLocked() {
 		return meta.Passwords[i].ID < meta.Passwords[j].ID
 	})
 
-	if err := os.MkdirAll(filepath.Dir(s.MetadataPath), 0755); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to create stalwart metadata dir: %v\n", err)
-		return
-	}
-	payload, err := json.MarshalIndent(meta, "", "  ")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to marshal stalwart metadata: %v\n", err)
-		return
-	}
-	if err := os.WriteFile(s.MetadataPath, payload, 0600); err != nil {
+	if err := writeJSONFile(s.MetadataPath, meta); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: failed to write stalwart metadata: %v\n", err)
 	}
 }
