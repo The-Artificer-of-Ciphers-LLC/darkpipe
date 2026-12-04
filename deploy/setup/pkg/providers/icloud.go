@@ -6,7 +6,6 @@ package providers
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"net/http"
 
@@ -38,25 +37,7 @@ func (p *iCloudProvider) Slug() string {
 }
 
 func (p *iCloudProvider) ConnectIMAP(ctx context.Context) (*imapclient.Client, error) {
-	// Dial TLS to imap.mail.me.com:993
-	conn, err := tls.Dial("tcp", "imap.mail.me.com:993", &tls.Config{
-		ServerName:         "imap.mail.me.com",
-		MinVersion: tls.VersionTLS12,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to dial iCloud IMAP: %w", err)
-	}
-
-	// Create IMAP client
-	client := imapclient.New(conn, nil)
-
-	// Login with email and app password
-	if err := client.Login(p.Email, p.AppPassword).Wait(); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("login failed: %w", err)
-	}
-
-	return client, nil
+	return connectIMAPPassword("imap.mail.me.com", 993, p.Email, p.AppPassword, "iCloud")
 }
 
 func (p *iCloudProvider) ConnectCalDAV(ctx context.Context) (*caldav.Client, error) {
@@ -161,6 +142,23 @@ Note: You must have two-factor authentication enabled on your Apple ID.`,
 			Field:    "app_password",
 			HelpText: "The app-specific password you generated (format: xxxx-xxxx-xxxx-xxxx)",
 		},
+	}
+}
+
+func (p *iCloudProvider) SourceUser() string {
+	return p.Email
+}
+
+func (p *iCloudProvider) ApplyField(field, value string) error {
+	switch field {
+	case "email":
+		p.Email = value
+		return nil
+	case "app_password":
+		p.AppPassword = value
+		return nil
+	default:
+		return fmt.Errorf("unknown field %q for provider %s", field, p.Slug())
 	}
 }
 

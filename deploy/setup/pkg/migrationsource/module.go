@@ -6,7 +6,6 @@ package migrationsource
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/AlecAivazis/survey/v2"
@@ -16,7 +15,6 @@ import (
 	"github.com/emersion/go-webdav/caldav"
 	"github.com/emersion/go-webdav/carddav"
 	"github.com/pterm/pterm"
-	"golang.org/x/oauth2"
 )
 
 type Capability string
@@ -76,62 +74,98 @@ func (e ErrTemporaryNetwork) Error() string {
 	return fmt.Sprintf("temporary network error: %v", e.Cause)
 }
 
-type DefaultModule struct{}
+// PromptUI abstracts user prompts and informational output for source authentication.
+type PromptUI interface {
+	AskInput(label, help string, secret bool) (string, error)
+	ShowInfo(label, help string)
+}
 
-func New() Module { return &DefaultModule{} }
+type surveyPromptUI struct{}
+
+func (surveyPromptUI) AskInput(label, help string, secret bool) (string, error) {
+	var value string
+	if secret {
+		if err := survey.AskOne(&survey.Password{Message: label, Help: help}, &value); err != nil {
+			return "", err
+		}
+		return value, nil
+	}
+	if err := survey.AskOne(&survey.Input{Message: label, Help: help}, &value); err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+func (surveyPromptUI) ShowInfo(label, help string) {
+	pterm.Info.Println(label)
+	if help != "" {
+		fmt.Println(help)
+		fmt.Println()
+	}
+}
+
+type DefaultModule struct {
+	ui      PromptUI
+	oauth   oauthflow.Module
+	oauthUI oauthflow.UINotifier
+}
+
+func New() Module {
+	return NewWithDeps(surveyPromptUI{}, oauthflow.New(), oauthflow.NewPTermUI())
+}
+
+func NewWithDeps(ui PromptUI, oauth oauthflow.Module, oauthUI oauthflow.UINotifier) Module {
+	if ui == nil {
+		ui = surveyPromptUI{}
+	}
+	if oauth == nil {
+		oauth = oauthflow.New()
+	}
+	if oauthUI == nil {
+		oauthUI = oauthflow.NewPTermUI()
+	}
+	return &DefaultModule{
+		ui:      ui,
+		oauth:   oauth,
+		oauthUI: oauthUI,
+	}
+}
 
 func (m *DefaultModule) Authenticate(ctx context.Context, provider providers.Provider) error {
 	prompts := provider.WizardPrompts()
 	for _, prompt := range prompts {
 		switch prompt.Type {
 		case "oauth":
-			oauthCfg, err := oauthConfigFor(provider)
+			op, ok := provider.(providers.OAuthProvider)
+			if !ok {
+				return classifyError(ErrUnsupportedCapability{Capability: CapabilityAPI})
+			}
+			oauthCfg, err := op.OAuthConfig()
 			if err != nil {
 				return classifyError(err)
 			}
-			token, err := oauthflow.New().RunDeviceFlow(ctx, *oauthCfg, oauthflow.NewPTermUI(), oauthflow.Config{})
+			token, err := m.oauth.RunDeviceFlow(ctx, *oauthCfg, m.oauthUI, oauthflow.Config{})
 			if err != nil {
 				return classifyError(err)
 			}
-			if err := setProviderToken(provider, token, oauthCfg); err != nil {
-				return classifyError(err)
-			}
+			op.SetOAuthToken(token, oauthCfg)
 		case "input":
-			var value string
-			inputPrompt := &survey.Input{Message: prompt.Label, Help: prompt.HelpText}
-			if strings.Contains(strings.ToLower(prompt.Field), "password") {
-				if err := survey.AskOne(&survey.Password{Message: prompt.Label, Help: prompt.HelpText}, &value); err != nil {
-					return classifyError(err)
-				}
-			} else if err := survey.AskOne(inputPrompt, &value); err != nil {
+			secret := strings.Contains(strings.ToLower(prompt.Field), "password")
+			value, err := m.ui.AskInput(prompt.Label, prompt.HelpText, secret)
+			if err != nil {
 				return classifyError(err)
 			}
-			if err := setProviderField(provider, prompt.Field, value); err != nil {
+			if err := provider.ApplyField(prompt.Field, value); err != nil {
 				return classifyError(err)
 			}
 		case "info":
-			pterm.Info.Println(prompt.Label)
-			if prompt.HelpText != "" {
-				fmt.Println(prompt.HelpText)
-				fmt.Println()
-			}
+			m.ui.ShowInfo(prompt.Label, prompt.HelpText)
 		}
 	}
 	return nil
 }
 
 func (m *DefaultModule) OpenAdapters(ctx context.Context, provider providers.Provider) (*SourceAdapters, error) {
-	if gp, ok := provider.(*providers.GmailProvider); ok && (gp.ClientID == "" || gp.ClientSecret == "") {
-		if cfg, err := providers.GetGmailOAuthConfig(); err == nil {
-			if gp.ClientID == "" {
-				gp.ClientID = cfg.ClientID
-			}
-			if gp.ClientSecret == "" {
-				gp.ClientSecret = cfg.ClientSecret
-			}
-		}
-	}
-
 	imapClient, err := provider.ConnectIMAP(ctx)
 	if err != nil {
 		return nil, classifyError(fmt.Errorf("IMAP connection failed: %w", err))
@@ -178,139 +212,15 @@ func (m *DefaultModule) DiscoverMetadata(ctx context.Context, provider providers
 		Counts: map[string]int{},
 	}
 
-	switch p := provider.(type) {
-	case *providers.MailCowProvider:
-		if mailboxes, err := p.GetMailboxes(ctx); err == nil {
-			meta.Counts["mailboxes"] = len(mailboxes)
-		}
-		if aliases, err := p.GetAliases(ctx); err == nil {
-			meta.Counts["aliases"] = len(aliases)
-		}
-		if domains, err := p.GetDomains(ctx); err == nil {
-			meta.Counts["domains"] = len(domains)
-		}
-	case *providers.MailuProvider:
-		if users, err := p.GetUsers(ctx); err == nil {
-			meta.Counts["users"] = len(users)
-		}
-		if aliases, err := p.GetAliases(ctx); err == nil {
-			meta.Counts["aliases"] = len(aliases)
-		}
-		if domains, err := p.GetDomains(ctx); err == nil {
-			meta.Counts["domains"] = len(domains)
+	if mp, ok := provider.(providers.MetadataProvider); ok {
+		if counts, err := mp.DiscoverCounts(ctx); err == nil {
+			for k, v := range counts {
+				meta.Counts[k] = v
+			}
 		}
 	}
 
 	return meta, nil
-}
-
-func oauthConfigFor(provider providers.Provider) (*providers.OAuthConfig, error) {
-	switch provider.Slug() {
-	case "gmail":
-		return providers.GetGmailOAuthConfig()
-	case "outlook":
-		return providers.GetOutlookOAuthConfig()
-	default:
-		return nil, ErrUnsupportedCapability{Capability: CapabilityAPI}
-	}
-}
-
-func setProviderToken(provider providers.Provider, token *oauth2.Token, oauthCfg *providers.OAuthConfig) error {
-	switch p := provider.(type) {
-	case *providers.GmailProvider:
-		p.Token = token
-		if oauthCfg != nil {
-			p.ClientID = oauthCfg.ClientID
-			p.ClientSecret = oauthCfg.ClientSecret
-		}
-		return nil
-	case *providers.OutlookProvider:
-		p.Token = token
-		return nil
-	default:
-		return nil
-	}
-}
-
-func setProviderField(provider providers.Provider, field, value string) error {
-	switch p := provider.(type) {
-	case *providers.GmailProvider:
-		switch field {
-		case "email":
-			p.Email = value
-		}
-	case *providers.OutlookProvider:
-		switch field {
-		case "email":
-			p.Email = value
-		}
-	case *providers.ICloudProvider:
-		switch field {
-		case "email":
-			p.Email = value
-		case "app_password":
-			p.AppPassword = value
-		}
-	case *providers.GenericProvider:
-		switch field {
-		case "imap_host":
-			p.IMAPHost = value
-		case "imap_port":
-			if value != "" {
-				n, err := strconv.Atoi(value)
-				if err != nil {
-					return err
-				}
-				p.IMAPPort = n
-			}
-		case "use_tls":
-			p.UseTLS = strings.EqualFold(value, "true") || value == "1" || strings.EqualFold(value, "yes")
-		case "username":
-			p.Username = value
-		case "password":
-			p.Password = value
-		case "caldav_url":
-			p.CalDAVURL = value
-		case "carddav_url":
-			p.CardDAVURL = value
-		}
-	case *providers.MailuProvider:
-		switch field {
-		case "api_url":
-			p.APIURL = value
-		case "api_key":
-			p.APIKey = value
-		case "imap_host":
-			p.IMAPHost = value
-		case "username":
-			p.Username = value
-		case "password":
-			p.Password = value
-		}
-	case *providers.MailCowProvider:
-		switch field {
-		case "api_url":
-			p.APIURL = value
-		case "api_key":
-			p.APIKey = value
-		case "imap_host":
-			p.IMAPHost = value
-		case "username":
-			p.Username = value
-		case "password":
-			p.Password = value
-		}
-	case *providers.DockerMailServerProvider:
-		switch field {
-		case "imap_host":
-			p.IMAPHost = value
-		case "username":
-			p.Username = value
-		case "password":
-			p.Password = value
-		}
-	}
-	return nil
 }
 
 func classifyError(err error) error {

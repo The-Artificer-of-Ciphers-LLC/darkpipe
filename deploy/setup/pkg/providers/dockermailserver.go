@@ -6,7 +6,6 @@ package providers
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 
 	"github.com/emersion/go-imap/v2/imapclient"
@@ -35,25 +34,7 @@ func (p *DockerMailServerProvider) Slug() string {
 }
 
 func (p *DockerMailServerProvider) ConnectIMAP(ctx context.Context) (*imapclient.Client, error) {
-	// Dial TLS to IMAPHost:993
-	conn, err := tls.Dial("tcp", p.IMAPHost+":993", &tls.Config{
-		ServerName:         p.IMAPHost,
-		MinVersion: tls.VersionTLS12,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to dial docker-mailserver IMAP: %w", err)
-	}
-
-	// Create IMAP client
-	client := imapclient.New(conn, nil)
-
-	// Login with credentials
-	if err := client.Login(p.Username, p.Password).Wait(); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("login failed: %w", err)
-	}
-
-	return client, nil
+	return connectIMAPPassword(p.IMAPHost, 993, p.Username, p.Password, "docker-mailserver")
 }
 
 func (p *DockerMailServerProvider) ConnectCalDAV(ctx context.Context) (*caldav.Client, error) {
@@ -124,4 +105,22 @@ func (p *DockerMailServerProvider) WizardPrompts() []WizardPrompt {
 			HelpText: "Your mailbox password",
 		},
 	}
+}
+
+func (p *DockerMailServerProvider) SourceUser() string {
+	return p.Username
+}
+
+func (p *DockerMailServerProvider) ApplyField(field, value string) error {
+	switch field {
+	case "imap_host":
+		p.IMAPHost = value
+	case "username":
+		p.Username = value
+	case "password":
+		p.Password = value
+	default:
+		return fmt.Errorf("unknown field %q for provider %s", field, p.Slug())
+	}
+	return nil
 }

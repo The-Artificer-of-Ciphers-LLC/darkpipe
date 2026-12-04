@@ -511,3 +511,68 @@ func TestProviderTLSMinVersion(t *testing.T) {
 
 	t.Logf("checked %d provider files for MinVersion", checked)
 }
+
+func TestRegistry_GetReturnsFreshInstances(t *testing.T) {
+	p1, err := DefaultRegistry.Get("gmail")
+	if err != nil {
+		t.Fatalf("DefaultRegistry.Get(gmail) error: %v", err)
+	}
+	if err := p1.ApplyField("email", "first@gmail.com"); err != nil {
+		t.Fatalf("ApplyField error: %v", err)
+	}
+
+	p2, err := DefaultRegistry.Get("gmail")
+	if err != nil {
+		t.Fatalf("DefaultRegistry.Get(gmail) second call error: %v", err)
+	}
+	if p2.SourceUser() != "" {
+		t.Fatalf("expected fresh provider instance with empty SourceUser, got %q", p2.SourceUser())
+	}
+}
+
+func TestProviders_SourceUserAndApplyField(t *testing.T) {
+	p, err := DefaultRegistry.Get("generic")
+	if err != nil {
+		t.Fatalf("Get(generic) error: %v", err)
+	}
+	for field, val := range map[string]string{
+		"imap_host":   "imap.example.com",
+		"imap_port":   "993",
+		"use_tls":     "true",
+		"username":    "user@example.com",
+		"password":    "secret",
+		"caldav_url":  "https://cal.example.com",
+		"carddav_url": "https://card.example.com",
+	} {
+		if err := p.ApplyField(field, val); err != nil {
+			t.Fatalf("ApplyField(%q) error: %v", field, err)
+		}
+	}
+	if p.SourceUser() != "user@example.com" {
+		t.Fatalf("expected SourceUser %q, got %q", "user@example.com", p.SourceUser())
+	}
+	if err := p.ApplyField("unknown_field", "val"); err == nil {
+		t.Fatalf("expected error for unknown field")
+	}
+}
+
+func TestProviders_OptionalInterfaces(t *testing.T) {
+	for _, slug := range []string{"gmail", "outlook"} {
+		p, err := DefaultRegistry.Get(slug)
+		if err != nil {
+			t.Fatalf("Get(%q) error: %v", slug, err)
+		}
+		if _, ok := p.(OAuthProvider); !ok {
+			t.Fatalf("expected %s to implement OAuthProvider", slug)
+		}
+	}
+	for _, slug := range []string{"mailcow", "mailu"} {
+		p, err := DefaultRegistry.Get(slug)
+		if err != nil {
+			t.Fatalf("Get(%q) error: %v", slug, err)
+		}
+		if _, ok := p.(MetadataProvider); !ok {
+			t.Fatalf("expected %s to implement MetadataProvider", slug)
+		}
+	}
+}
