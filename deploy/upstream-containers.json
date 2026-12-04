@@ -19,9 +19,9 @@
       "last_validated_at": "2026-12-03"
     },
     "golang": {
-      "image": "golang:1.26-alpine",
+      "image": "golang:1.27-alpine",
       "docker_hub_repo": "library/golang",
-      "tag": "1.26-alpine",
+      "tag": "1.27-alpine",
       "github_repo": null,
       "required_architectures": [
         "amd64",
@@ -31,8 +31,8 @@
         "cloud-relay/Dockerfile",
         "home-device/profiles/Dockerfile"
       ],
-      "last_validated_version": "1.26-alpine",
-      "last_validated_at": "2026-12-03"
+      "last_validated_version": "1.27.4-alpine",
+      "last_validated_at": "2026-12-04"
     },
     "stalwart": {
       "image": "stalwartlabs/stalwart:latest",
