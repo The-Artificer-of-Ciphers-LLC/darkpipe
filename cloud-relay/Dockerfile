@@ -5,7 +5,7 @@
 #
 # Target size: <50MB (Alpine base ~5MB + Postfix ~15MB + wireguard-tools ~5MB + Go binary ~3-5MB + gettext ~2MB = ~30-35MB)
 
-ARG GO_IMAGE=golang:1.26-alpine
+ARG GO_IMAGE=golang:1.27-alpine
 ARG BASE_IMAGE=alpine:latest
 FROM ${GO_IMAGE} AS builder
 
