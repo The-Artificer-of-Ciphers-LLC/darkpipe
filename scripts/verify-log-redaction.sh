@@ -37,11 +37,11 @@ check_file() {
 
 # Files to check
 check_file "cloud-relay/relay/smtp/session.go"
-check_file "home-device/profiles/cmd/profile-server/handlers.go"
-check_file "home-device/profiles/cmd/profile-server/webui.go"
+check_file "home-device/profiles/pkg/profileserver/handlers.go"
+check_file "home-device/profiles/pkg/profileserver/webui.go"
 
 # Also check LogRequest middleware doesn't log raw query with RawQuery
-if grep -n 'r\.URL\.RawQuery' home-device/profiles/cmd/profile-server/handlers.go 2>/dev/null | grep -v 'RedactQueryParams' | grep -qv '^\s*//' ; then
+if grep -n 'r\.URL\.RawQuery' home-device/profiles/pkg/profileserver/handlers.go 2>/dev/null | grep -v 'RedactQueryParams' | grep -qv '^\s*//' ; then
     echo "VIOLATION in handlers.go: raw r.URL.RawQuery used without RedactQueryParams"
     VIOLATIONS=$((VIOLATIONS + 1))
 fi

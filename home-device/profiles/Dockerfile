@@ -39,12 +39,8 @@ RUN apk add --no-cache ca-certificates wget && \
 
 WORKDIR /app
 
-# Copy binary from builder
+# Copy binary from builder (templates and static assets are embedded via go:embed)
 COPY --from=builder /profile-server /app/profile-server
-
-# Copy templates and static assets
-COPY --from=builder /build/home-device/profiles/cmd/profile-server/templates /app/templates
-COPY --from=builder /build/home-device/profiles/cmd/profile-server/static /app/static
 
 # OCI labels
 LABEL org.opencontainers.image.source="https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe"
