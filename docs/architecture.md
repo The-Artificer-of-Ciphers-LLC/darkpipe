@@ -118,7 +118,7 @@ Browsers and mail clients talk to `mail.example.com` (and `autoconfig`/`autodisc
 
 ## Build System
 
-- **Root Go module** (`go 1.26`): the relay daemon, DNS tooling, transport, and monitoring packages.
+- **Root Go module** (`go 1.27`): the relay daemon, DNS tooling, transport, and monitoring packages.
 - **`deploy/setup`** (own module): the `darkpipe-setup` wizard and migration tool (isolated UI/IMAP dependencies).
 - **`home-device/profiles`** (own module): the profile server.
 - **GitHub Actions**: `release.yml` (tag → release assets + GHCR images), `build-prebuilt.yml` (default/conservative stacks), `build-custom.yml` (workflow_dispatch stack selection). See [configuration → Releases](configuration.md#releases-and-custom-builds).
@@ -146,7 +146,7 @@ darkpipe/
 
 ## Technology Stack
 
-- **Go 1.26** — relay daemon, dns-setup, darkpipe-setup, profile server, monitoring
+- **Go 1.27** — relay daemon, dns-setup, darkpipe-setup, profile server, monitoring
 - **Postfix 3.9** (Alpine) — cloud relay MTA
 - **Stalwart** / **Maddy** / **Postfix+Dovecot** — mail server options (validated latest releases tracked in [deploy/upstream-containers.json](../deploy/upstream-containers.json); see [Release Process](release-process.md))
 - **SnappyMail** / **Roundcube** — webmail options (validated latest releases)

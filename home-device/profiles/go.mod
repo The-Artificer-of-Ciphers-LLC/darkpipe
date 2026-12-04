@@ -1,11 +1,12 @@
 module github.com/darkpipe/darkpipe/profiles
 
-go 1.26.0
+go 1.27.4
 
 require (
 	github.com/darkpipe/darkpipe v0.0.0
 	github.com/google/uuid v1.6.0
 	github.com/micromdm/plist v0.4.0
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/crypto v0.59.0
 )
 
@@ -19,7 +20,6 @@ require (
 	github.com/mdlayher/genetlink v1.3.2 // indirect
 	github.com/mdlayher/netlink v1.7.2 // indirect
 	github.com/mdlayher/socket v0.5.1 // indirect
-	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
