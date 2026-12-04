@@ -8,7 +8,10 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"filippo.io/age"
 )
 
 func TestGenerateIdentity(t *testing.T) {
@@ -18,6 +21,12 @@ func TestGenerateIdentity(t *testing.T) {
 	}
 	if identity == nil {
 		t.Fatal("GenerateIdentity() returned nil identity")
+	}
+	if !identity.IsPostQuantum() {
+		t.Error("GenerateIdentity() returned IsPostQuantum() == false, want true")
+	}
+	if !strings.HasPrefix(identity.String(), "AGE-SECRET-KEY-PQ-1") {
+		t.Errorf("GenerateIdentity() String() = %q, want prefix AGE-SECRET-KEY-PQ-1", identity.String())
 	}
 
 	// Verify we can get the recipient
@@ -198,5 +207,40 @@ func TestLoadOrCreateIdentity_CreatesMissingDir(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0600 {
 		t.Errorf("Identity file permissions = %o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestLoadOrCreateIdentity_LegacyX25519Compatibility(t *testing.T) {
+	legacyID, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatalf("age.GenerateX25519Identity() error: %v", err)
+	}
+
+	tempDir := t.TempDir()
+	keyPath := filepath.Join(tempDir, "legacy-identity")
+	if err := os.WriteFile(keyPath, []byte(legacyID.String()+"\n"), 0600); err != nil {
+		t.Fatalf("WriteFile() error: %v", err)
+	}
+
+	loaded, err := LoadOrCreateIdentity(keyPath)
+	if err != nil {
+		t.Fatalf("LoadOrCreateIdentity() error: %v", err)
+	}
+	if loaded.IsPostQuantum() {
+		t.Error("LoadOrCreateIdentity() on legacy X25519 key returned IsPostQuantum() == true, want false")
+	}
+
+	plaintext := []byte("legacy queued message")
+	ciphertext, checksum, err := Encrypt(plaintext, legacyID.Recipient())
+	if err != nil {
+		t.Fatalf("Encrypt() to legacy recipient error: %v", err)
+	}
+
+	decrypted, err := Decrypt(ciphertext, checksum, loaded)
+	if err != nil {
+		t.Fatalf("Decrypt() with loaded legacy identity error: %v", err)
+	}
+	if !bytes.Equal(decrypted, plaintext) {
+		t.Errorf("Decrypted data mismatch: got %q, want %q", decrypted, plaintext)
 	}
 }

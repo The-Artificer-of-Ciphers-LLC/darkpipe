@@ -11,34 +11,86 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"filippo.io/age"
 )
 
-// GenerateIdentity creates a new age X25519 keypair.
-func GenerateIdentity() (*age.X25519Identity, error) {
-	identity, err := age.GenerateX25519Identity()
+// Identity wraps an age identity (hybrid post-quantum ML-KEM-768+X25519 or
+// legacy classical X25519) along with its recipient and serialized key string.
+type Identity struct {
+	identity    age.Identity
+	recipient   age.Recipient
+	raw         string
+	postQuantum bool
+}
+
+// Unwrap implements age.Identity by delegating to the underlying age identity.
+func (i *Identity) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
+	return i.identity.Unwrap(stanzas)
+}
+
+// Recipient returns the age.Recipient corresponding to this identity.
+func (i *Identity) Recipient() age.Recipient {
+	return i.recipient
+}
+
+// String returns the serialized age secret key string.
+func (i *Identity) String() string {
+	return i.raw
+}
+
+// IsPostQuantum reports whether this identity uses post-quantum hybrid
+// ML-KEM-768+X25519 encryption.
+func (i *Identity) IsPostQuantum() bool {
+	return i.postQuantum
+}
+
+// GenerateIdentity creates a new post-quantum hybrid ML-KEM-768+X25519 age keypair.
+func GenerateIdentity() (*Identity, error) {
+	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		return nil, fmt.Errorf("generate identity: %w", err)
 	}
-	return identity, nil
+	return &Identity{
+		identity:    id,
+		recipient:   id.Recipient(),
+		raw:         id.String(),
+		postQuantum: true,
+	}, nil
 }
 
 // LoadOrCreateIdentity loads an age identity from the specified path,
-// or creates a new one if the file doesn't exist.
+// or creates a new post-quantum hybrid identity if the file doesn't exist.
+// Supports both hybrid ML-KEM-768+X25519 keys and legacy classical X25519 keys.
 // The identity file is created with 0600 permissions to protect the private key.
-func LoadOrCreateIdentity(path string) (*age.X25519Identity, error) {
+func LoadOrCreateIdentity(path string) (*Identity, error) {
 	// Try to load existing identity
 	data, err := os.ReadFile(path)
 	if err == nil {
-		// Parse existing identity
-		identity, err := age.ParseX25519Identity(string(data))
-		if err != nil {
-			return nil, fmt.Errorf("parse identity from %s: %w", path, err)
+		s := strings.TrimSpace(string(data))
+		if id, parseErr := age.ParseHybridIdentity(s); parseErr == nil {
+			return &Identity{
+				identity:    id,
+				recipient:   id.Recipient(),
+				raw:         id.String(),
+				postQuantum: true,
+			}, nil
 		}
-		return identity, nil
+		if id, parseErr := age.ParseX25519Identity(s); parseErr == nil {
+			log.Println("WARNING: Loaded legacy classical X25519 queue identity; rotate queue key file after queue drains to enable post-quantum ML-KEM-768+X25519 encryption")
+			return &Identity{
+				identity:    id,
+				recipient:   id.Recipient(),
+				raw:         id.String(),
+				postQuantum: false,
+			}, nil
+		} else {
+			return nil, fmt.Errorf("parse identity from %s: %w", path, parseErr)
+		}
 	}
 
 	// If file doesn't exist, generate new identity
