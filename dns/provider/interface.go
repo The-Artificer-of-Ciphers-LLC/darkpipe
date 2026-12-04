@@ -4,11 +4,65 @@
 
 package provider
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
-// DNSProvider defines the interface for DNS provider implementations.
-// This interface allows community contributors to add new DNS providers
-// (e.g., Namecheap, GoDaddy, DigitalOcean) without modifying core code.
+// ErrManualGuideRequired is returned when a domain's DNS provider cannot be
+// auto-detected or has no automated provider, so manual DNS setup is required.
+type ErrManualGuideRequired struct {
+	Provider string
+	Domain   string
+}
+
+func (e ErrManualGuideRequired) Error() string {
+	return fmt.Sprintf("manual DNS guide required: provider=%s domain=%s", e.Provider, e.Domain)
+}
+
+// Capabilities describes the operations and record types supported by a ZoneClient.
+type Capabilities struct {
+	CanCreate bool
+	CanUpdate bool
+	CanList   bool
+	CanDelete bool
+	Types     map[string]bool
+}
+
+// ZoneClient is a DNS provider client bound to a specific domain and zone ID.
+type ZoneClient interface {
+	// Domain returns the bound base domain for this zone client.
+	Domain() string
+
+	// ZoneID returns the resolved provider zone ID for the bound domain.
+	ZoneID() string
+
+	// Name returns the provider name (e.g., "cloudflare", "route53", "mock").
+	Name() string
+
+	// Capabilities returns the operations and record types supported by this client.
+	Capabilities() Capabilities
+
+	// CreateRecord creates a new DNS record in the bound zone.
+	CreateRecord(ctx context.Context, rec Record) error
+
+	// UpdateRecord updates an existing DNS record by ID in the bound zone.
+	UpdateRecord(ctx context.Context, recordID string, rec Record) error
+
+	// ListRecords lists DNS records matching the provided filter in the bound zone.
+	ListRecords(ctx context.Context, filter RecordFilter) ([]Record, error)
+
+	// DeleteRecord deletes a DNS record by ID in the bound zone.
+	DeleteRecord(ctx context.Context, recordID string) error
+}
+
+// Resolver resolves a domain to a zone-bound ZoneClient.
+type Resolver interface {
+	Resolve(ctx context.Context, domain string) (ZoneClient, error)
+}
+
+// DNSProvider defines the legacy interface for DNS provider implementations.
+// New code should prefer ZoneClient and Resolver.
 type DNSProvider interface {
 	// CreateRecord creates a new DNS record.
 	CreateRecord(ctx context.Context, rec Record) error

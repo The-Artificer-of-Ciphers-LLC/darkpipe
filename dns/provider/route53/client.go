@@ -13,24 +13,31 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/route53"
 	"github.com/aws/aws-sdk-go-v2/service/route53/types"
+	dnscfg "github.com/darkpipe/darkpipe/dns/config"
 	"github.com/darkpipe/darkpipe/dns/provider"
 )
 
-// Compile-time interface check
-var _ provider.DNSProvider = (*Client)(nil)
+// Compile-time interface checks
+var (
+	_ provider.DNSProvider = (*Client)(nil)
+	_ provider.ZoneClient  = (*Client)(nil)
+)
 
 // Register the Route53 provider on package import
 func init() {
-	provider.RegisterProvider("route53", func(ctx context.Context) (provider.DNSProvider, error) {
-		// AWS SDK will automatically load credentials from environment
-		// (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION)
-		return NewClient(ctx)
+	provider.RegisterZoneClient("route53", func(ctx context.Context, domain string, cfg *dnscfg.DNSConfig) (provider.ZoneClient, error) {
+		if domain == "" && cfg != nil {
+			domain = cfg.Domain
+		}
+		return NewZoneClient(ctx, domain)
 	})
 }
 
-// Client implements the DNSProvider interface for AWS Route53.
+// Client implements ZoneClient and DNSProvider for AWS Route53.
 type Client struct {
 	client *route53.Client
+	domain string
+	zoneID string
 }
 
 // NewClient creates a new Route53 DNS provider client.
@@ -46,6 +53,55 @@ func NewClient(ctx context.Context) (*Client, error) {
 	return &Client{
 		client: client,
 	}, nil
+}
+
+// NewZoneClient creates a Route53 Client bound to domain and its resolved hosted zone ID.
+func NewZoneClient(ctx context.Context, domain string) (*Client, error) {
+	c, err := NewClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	zoneID, err := c.GetZoneID(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	c.domain = domain
+	c.zoneID = zoneID
+	return c, nil
+}
+
+// Domain returns the bound base domain.
+func (c *Client) Domain() string {
+	return c.domain
+}
+
+// ZoneID returns the bound Route53 hosted zone ID.
+func (c *Client) ZoneID() string {
+	return c.zoneID
+}
+
+// Capabilities returns the supported operations and record types for Route53.
+func (c *Client) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		CanCreate: true,
+		CanUpdate: true,
+		CanList:   true,
+		CanDelete: false,
+		Types: map[string]bool{
+			"TXT":   true,
+			"MX":    true,
+			"CNAME": true,
+			"A":     true,
+			"SRV":   false,
+		},
+	}
+}
+
+func (c *Client) resolveZoneID(ctx context.Context, name string) (string, error) {
+	if c.zoneID != "" {
+		return c.zoneID, nil
+	}
+	return c.GetZoneID(ctx, extractDomain(name))
 }
 
 // GetZoneID retrieves the hosted zone ID for a given domain.
@@ -79,34 +135,14 @@ func (c *Client) GetZoneID(ctx context.Context, domain string) (string, error) {
 	return zoneID, nil
 }
 
-// CreateRecord creates a new DNS record.
-// Before creating SPF records, checks for existing SPF and uses UPSERT instead.
+// CreateRecord creates a new DNS record in the bound zone.
 func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
-	domain := extractDomain(rec.Name)
-	zoneID, err := c.GetZoneID(ctx, domain)
+	zoneID, err := c.resolveZoneID(ctx, rec.Name)
 	if err != nil {
 		return err
 	}
 
-	// Check for existing SPF record (pitfall #8: multiple SPF records break authentication)
 	action := types.ChangeActionCreate
-	if rec.Type == "TXT" && strings.HasPrefix(rec.Content, "v=spf1") {
-		existing, err := c.ListRecords(ctx, provider.RecordFilter{
-			Type: "TXT",
-			Name: rec.Name,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to check for existing SPF record: %w", err)
-		}
-
-		// If SPF record already exists, use UPSERT instead of CREATE
-		for _, existingRec := range existing {
-			if strings.HasPrefix(existingRec.Content, "v=spf1") {
-				action = types.ChangeActionUpsert
-				break
-			}
-		}
-	}
 
 	// Build record name (Route53 requires FQDN with trailing dot)
 	recordName := rec.Name
@@ -148,8 +184,7 @@ func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
 // Route53 doesn't use record IDs - it identifies records by name+type.
 func (c *Client) UpdateRecord(ctx context.Context, recordID string, rec provider.Record) error {
 	// Note: recordID is ignored in Route53 - we use name+type for identification
-	domain := extractDomain(rec.Name)
-	zoneID, err := c.GetZoneID(ctx, domain)
+	zoneID, err := c.resolveZoneID(ctx, rec.Name)
 	if err != nil {
 		return err
 	}
@@ -192,8 +227,7 @@ func (c *Client) UpdateRecord(ctx context.Context, recordID string, rec provider
 
 // ListRecords lists DNS records matching the filter.
 func (c *Client) ListRecords(ctx context.Context, filter provider.RecordFilter) ([]provider.Record, error) {
-	domain := extractDomain(filter.Name)
-	zoneID, err := c.GetZoneID(ctx, domain)
+	zoneID, err := c.resolveZoneID(ctx, filter.Name)
 	if err != nil {
 		return nil, err
 	}

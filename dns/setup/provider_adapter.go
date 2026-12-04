@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/darkpipe/darkpipe/dns/provider"
 )
@@ -32,59 +31,46 @@ type RecordApplyResult struct {
 	Retryable  bool   `json:"retryable"`
 }
 
-type ProviderCapabilities struct {
-	CanCreate bool
-	CanUpdate bool
-	CanList   bool
-	CanDelete bool
-	Types     map[string]bool
-}
+type ProviderCapabilities = provider.Capabilities
 
 type ProviderAdapter struct {
-	inner provider.DNSProvider
+	inner provider.ZoneClient
 	ctx   ProviderContext
 	caps  ProviderCapabilities
 }
 
-var newProviderFromDetection = provider.NewProviderFromDetection
-
-func isManualGuideError(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "DNS provider could not be detected") ||
-		strings.Contains(msg, "manual DNS guide") ||
-		strings.Contains(msg, "manually using the generated guide")
+// NewProviderAdapter wraps a zone-bound ZoneClient.
+func NewProviderAdapter(client provider.ZoneClient) *ProviderAdapter {
+	return &ProviderAdapter{
+		inner: client,
+		ctx: ProviderContext{
+			Domain: client.Domain(),
+			ZoneID: client.ZoneID(),
+		},
+		caps: client.Capabilities(),
+	}
 }
 
-func NewProviderAdapter(ctx context.Context, domain string) (*ProviderAdapter, error) {
-	p, err := newProviderFromDetection(ctx, domain, nil)
+// NewProviderAdapterWithResolver resolves a domain to a ZoneClient via the provided Resolver.
+func NewProviderAdapterWithResolver(ctx context.Context, resolver provider.Resolver, domain string) (*ProviderAdapter, error) {
+	if resolver == nil {
+		return nil, fmt.Errorf("DNS provider resolver is required for %s", domain)
+	}
+	client, err := resolver.Resolve(ctx, domain)
 	if err != nil {
 		var manualErr ErrManualGuideRequired
-		if errors.As(err, &manualErr) || isManualGuideError(err) {
-			return nil, ErrManualGuideRequired{Provider: "unknown", Domain: domain}
+		if errors.As(err, &manualErr) {
+			return nil, manualErr
 		}
 		return nil, fmt.Errorf("failed to initialize DNS provider for %s: %w", domain, err)
 	}
-	if p == nil {
+	if client == nil {
 		return nil, ErrManualGuideRequired{Provider: "unknown", Domain: domain}
 	}
-
-	zoneID, _ := p.GetZoneID(ctx, domain)
-	caps := ProviderCapabilities{
-		CanCreate: true,
-		CanUpdate: true,
-		CanList:   true,
-		CanDelete: false,
-		Types: map[string]bool{
-			"TXT":   true,
-			"MX":    true,
-			"CNAME": true,
-			"A":     true,
-			"SRV":   false,
-		},
-	}
-
-	return &ProviderAdapter{inner: p, ctx: ProviderContext{Domain: domain, ZoneID: zoneID}, caps: caps}, nil
+	return NewProviderAdapter(client), nil
 }
+
+func (a *ProviderAdapter) Context() ProviderContext { return a.ctx }
 
 func (a *ProviderAdapter) Capabilities() ProviderCapabilities { return a.caps }
 

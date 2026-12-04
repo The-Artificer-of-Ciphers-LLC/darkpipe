@@ -4,46 +4,102 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"go/build"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/darkpipe/darkpipe/dns/config"
 	"github.com/darkpipe/darkpipe/dns/provider"
 	"github.com/darkpipe/darkpipe/dns/records"
 )
 
-type mockDNSProvider struct {
-	list   []provider.Record
-	errList error
+type mockZoneClient struct {
+	domain    string
+	zoneID    string
+	name      string
+	caps      provider.Capabilities
+	list      []provider.Record
+	errList   error
 	errCreate error
 	errUpdate error
+	created   []provider.Record
+	updated   []provider.Record
 }
 
-func (m *mockDNSProvider) CreateRecord(ctx context.Context, rec provider.Record) error { return m.errCreate }
-func (m *mockDNSProvider) UpdateRecord(ctx context.Context, recordID string, rec provider.Record) error { return m.errUpdate }
-func (m *mockDNSProvider) ListRecords(ctx context.Context, filter provider.RecordFilter) ([]provider.Record, error) {
-	if m.errList != nil { return nil, m.errList }
-	return m.list, nil
+func (m *mockZoneClient) Domain() string {
+	if m.domain != "" {
+		return m.domain
+	}
+	return "example.com"
 }
-func (m *mockDNSProvider) DeleteRecord(ctx context.Context, recordID string) error { return nil }
-func (m *mockDNSProvider) GetZoneID(ctx context.Context, domain string) (string, error) { return "z", nil }
-func (m *mockDNSProvider) Name() string { return "mock" }
 
-func newTestAdapter(inner provider.DNSProvider) *ProviderAdapter {
-	return &ProviderAdapter{
-		inner: inner,
-		ctx: ProviderContext{Domain: "example.com", ZoneID: "z"},
-		caps: ProviderCapabilities{
-			CanCreate: true, CanUpdate: true, CanList: true,
-			Types: map[string]bool{"TXT": true, "MX": true, "CNAME": true, "A": true, "SRV": false},
-		},
+func (m *mockZoneClient) ZoneID() string {
+	if m.zoneID != "" {
+		return m.zoneID
+	}
+	return "z"
+}
+
+func (m *mockZoneClient) Name() string {
+	if m.name != "" {
+		return m.name
+	}
+	return "mock"
+}
+
+func (m *mockZoneClient) Capabilities() provider.Capabilities {
+	if m.caps.Types != nil {
+		return m.caps
+	}
+	return provider.Capabilities{
+		CanCreate: true,
+		CanUpdate: true,
+		CanList:   true,
+		Types:     map[string]bool{"TXT": true, "MX": true, "CNAME": true, "A": true, "SRV": false},
 	}
 }
 
+func (m *mockZoneClient) CreateRecord(ctx context.Context, rec provider.Record) error {
+	if m.errCreate != nil {
+		return m.errCreate
+	}
+	m.created = append(m.created, rec)
+	return nil
+}
+
+func (m *mockZoneClient) UpdateRecord(ctx context.Context, recordID string, rec provider.Record) error {
+	if m.errUpdate != nil {
+		return m.errUpdate
+	}
+	m.updated = append(m.updated, rec)
+	return nil
+}
+
+func (m *mockZoneClient) ListRecords(ctx context.Context, filter provider.RecordFilter) ([]provider.Record, error) {
+	if m.errList != nil {
+		return nil, m.errList
+	}
+	return m.list, nil
+}
+
+func (m *mockZoneClient) DeleteRecord(ctx context.Context, recordID string) error { return nil }
+
+type mockResolver struct {
+	client provider.ZoneClient
+	err    error
+}
+
+func (r mockResolver) Resolve(ctx context.Context, domain string) (provider.ZoneClient, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.client, nil
+}
+
+func newTestAdapter(inner provider.ZoneClient) *ProviderAdapter {
+	return NewProviderAdapter(inner)
+}
+
 func TestApplyRecord_UnsupportedType(t *testing.T) {
-	a := newTestAdapter(&mockDNSProvider{})
+	a := newTestAdapter(&mockZoneClient{})
 	res := a.ApplyRecord(context.Background(), provider.Record{Type: "SRV", Name: "_imaps._tcp.example.com"})
 	if res.Action != "skip" || res.ReasonCode != "unsupported_record_type" || res.Retryable {
 		t.Fatalf("unexpected result: %+v", res)
@@ -51,7 +107,7 @@ func TestApplyRecord_UnsupportedType(t *testing.T) {
 }
 
 func TestApplyRecord_ListFailureRetryable(t *testing.T) {
-	a := newTestAdapter(&mockDNSProvider{errList: errors.New("dns down")})
+	a := newTestAdapter(&mockZoneClient{errList: errors.New("dns down")})
 	res := a.ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: "v=spf1"})
 	if res.Action != "fail" || res.ReasonCode != "list_failed" || !res.Retryable {
 		t.Fatalf("unexpected result: %+v", res)
@@ -59,7 +115,7 @@ func TestApplyRecord_ListFailureRetryable(t *testing.T) {
 }
 
 func TestApplyRecord_CreatePath(t *testing.T) {
-	a := newTestAdapter(&mockDNSProvider{list: []provider.Record{}})
+	a := newTestAdapter(&mockZoneClient{list: []provider.Record{}})
 	res := a.ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: "v=spf1"})
 	if res.Action != "create" || res.ReasonCode != "created" {
 		t.Fatalf("unexpected result: %+v", res)
@@ -67,71 +123,70 @@ func TestApplyRecord_CreatePath(t *testing.T) {
 }
 
 func TestApplyRecord_UpdateFailureRetryable(t *testing.T) {
-	a := newTestAdapter(&mockDNSProvider{list: []provider.Record{{ID: "1", Type: "TXT", Name: "example.com", Content: "old"}}, errUpdate: errors.New("denied")})
+	a := newTestAdapter(&mockZoneClient{list: []provider.Record{{ID: "1", Type: "TXT", Name: "example.com", Content: "old"}}, errUpdate: errors.New("denied")})
 	res := a.ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: "new"})
 	if res.Action != "fail" || res.ReasonCode != "update_failed" || !res.Retryable {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 }
 
-func TestSetupImportsProviderPackages(t *testing.T) {
-	pkg, err := build.ImportDir(".", 0)
-	if err != nil {
-		t.Fatalf("failed to inspect setup package imports: %v", err)
-	}
-	for _, want := range []string{
-		"github.com/darkpipe/darkpipe/dns/provider/cloudflare",
-		"github.com/darkpipe/darkpipe/dns/provider/route53",
-	} {
-		if !slices.Contains(pkg.Imports, want) {
-			t.Fatalf("expected setup package to import %s for provider init() registration, got %v", want, pkg.Imports)
+func TestDefaultRegistry_RegistersCoreProviders(t *testing.T) {
+	reg := provider.DefaultRegistry()
+	for _, want := range []string{"cloudflare", "route53"} {
+		if _, ok := reg.Get(want); !ok {
+			t.Fatalf("expected provider.DefaultRegistry() to register %q, got %v", want, reg.Providers())
 		}
 	}
 }
 
-func TestNewProviderAdapter_UnknownProviderReturnsManualGuide(t *testing.T) {
-	orig := newProviderFromDetection
-	t.Cleanup(func() { newProviderFromDetection = orig })
-
-	cases := []struct {
-		name string
-		err  error
-	}{
-		{
-			name: "detector unknown message",
-			err:  errors.New("DNS provider could not be detected for domain example.com. Please add DNS records manually using the generated guide"),
-		},
-		{
-			name: "manual DNS guide message",
-			err:  errors.New("manual DNS guide required"),
-		},
-		{
-			name: "typed manual guide error",
-			err:  ErrManualGuideRequired{Provider: "unknown", Domain: "example.com"},
-		},
+func TestDefaultDependencies_WiresAllSeams(t *testing.T) {
+	deps := DefaultDependencies()
+	if deps.Resolver == nil {
+		t.Fatal("expected DefaultDependencies().Resolver to be non-nil")
 	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			newProviderFromDetection = func(ctx context.Context, domain string, cfg *config.DNSConfig) (provider.DNSProvider, error) {
-				return nil, tc.err
-			}
-			_, err := NewProviderAdapter(context.Background(), "example.com")
-			var manualErr ErrManualGuideRequired
-			if !errors.As(err, &manualErr) {
-				t.Fatalf("expected ErrManualGuideRequired, got %v", err)
-			}
-			if manualErr.Domain != "example.com" {
-				t.Fatalf("expected domain example.com, got %q", manualErr.Domain)
-			}
-		})
+	if deps.Validator == nil {
+		t.Fatal("expected DefaultDependencies().Validator to be non-nil")
+	}
+	if deps.AuthTester == nil {
+		t.Fatal("expected DefaultDependencies().AuthTester to be non-nil")
+	}
+	if deps.Now == nil {
+		t.Fatal("expected DefaultDependencies().Now to be non-nil")
 	}
 }
 
-func TestNewProviderAdapter_PreservesNonManualErrors(t *testing.T) {
-	orig := newProviderFromDetection
-	t.Cleanup(func() { newProviderFromDetection = orig })
+func TestNewProviderAdapter_ZoneContextBound(t *testing.T) {
+	client := &mockZoneClient{
+		domain: "mail.example.com",
+		zoneID: "zone-123",
+		name:   "cloudflare",
+	}
+	a, err := NewProviderAdapterWithResolver(context.Background(), mockResolver{client: client}, "mail.example.com")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	ctx := a.Context()
+	if ctx.Domain != "mail.example.com" || ctx.ZoneID != "zone-123" {
+		t.Fatalf("expected zone-bound context, got %+v", ctx)
+	}
+	if !a.Capabilities().CanCreate || !a.Capabilities().Types["TXT"] || a.Capabilities().Types["SRV"] {
+		t.Fatalf("unexpected capabilities: %+v", a.Capabilities())
+	}
+}
 
+func TestNewProviderAdapterWithResolver_UnknownProviderReturnsManualGuide(t *testing.T) {
+	r := mockResolver{err: ErrManualGuideRequired{Provider: "unknown", Domain: "example.com"}}
+	_, err := NewProviderAdapterWithResolver(context.Background(), r, "example.com")
+	var manualErr ErrManualGuideRequired
+	if !errors.As(err, &manualErr) {
+		t.Fatalf("expected ErrManualGuideRequired, got %v", err)
+	}
+	if manualErr.Domain != "example.com" {
+		t.Fatalf("expected domain example.com, got %q", manualErr.Domain)
+	}
+}
+
+func TestNewProviderAdapterWithResolver_PreservesNonManualErrors(t *testing.T) {
 	cases := []struct {
 		name string
 		err  error
@@ -156,10 +211,7 @@ func TestNewProviderAdapter_PreservesNonManualErrors(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			newProviderFromDetection = func(ctx context.Context, domain string, cfg *config.DNSConfig) (provider.DNSProvider, error) {
-				return nil, tc.err
-			}
-			_, err := NewProviderAdapter(context.Background(), "example.com")
+			_, err := NewProviderAdapterWithResolver(context.Background(), mockResolver{err: tc.err}, "example.com")
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
