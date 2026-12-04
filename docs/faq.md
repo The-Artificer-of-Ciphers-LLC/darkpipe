@@ -6,7 +6,7 @@ Common questions about DarkPipe, self-hosted email, setup, security, and operati
 
 ### What is DarkPipe?
 
-DarkPipe is a complete self-hosted email infrastructure that separates internet-facing mail services (running on a VPS) from persistent mail storage (running on hardware you control at home). Mail arrives at the cloud relay, is immediately forwarded over an encrypted tunnel to your home device, and is never stored on the cloud. This gives you the privacy of self-hosted email without the deliverability challenges of running SMTP directly from a residential IP.
+DarkPipe is a complete self-hosted email infrastructure that separates internet-facing mail services (running on a VPS) from persistent mail storage (running on hardware you control at home). Mail arrives at the cloud relay, is immediately forwarded over an encrypted tunnel to your home device, and is not kept on the cloud relay. The one exception is an encrypted queue that holds mail while your home device is offline (see [What happens if my home device is offline?](#what-happens-if-my-home-device-is-offline)). This gives you the privacy of self-hosted email without the deliverability challenges of running SMTP directly from a residential IP.
 
 ### Why not just use Gmail / Outlook / ProtonMail?
 

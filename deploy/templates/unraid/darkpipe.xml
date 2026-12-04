@@ -7,7 +7,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/discussions</Support>
   <Project>https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe</Project>
-  <Overview>DarkPipe - Self-hosted email sovereignty. Cloud relay receives mail via SMTP and forwards it to your home device over an encrypted WireGuard tunnel. Your email lives on your hardware, encrypted in transit, never stored on someone else's server.&#xD;
+  <Overview>DarkPipe - Self-hosted email sovereignty. Cloud relay receives mail via SMTP and forwards it to your home device over an encrypted WireGuard tunnel. Your mailbox lives on your hardware; the relay keeps no mailbox and holds mail only in an encrypted queue while your home device is offline.&#xD;
 &#xD;
 NOTE: This template covers the cloud-relay component only (for VPS deployment). For the complete home mail server stack, use the Docker Compose plugin with the full DarkPipe compose file. See: https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/tree/main/deploy/platform-guides/unraid.md</Overview>
   <Category>Network:Email ProductivityTools:</Category>
