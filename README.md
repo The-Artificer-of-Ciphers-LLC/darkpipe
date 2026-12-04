@@ -300,12 +300,19 @@ export CLOUDFLARE_API_TOKEN=<your-token>     # Cloudflare only
   --apply
 ```
 
-Install the DKIM key where Rspamd signs your outgoing mail. The file must be named `<domain>.<selector>.key`:
+Install the DKIM key where Rspamd signs your outgoing mail. The file must be named `<domain>.<selector>.key`, and it must belong to the Rspamd container's own user (`_rspamd`, uid 11333), because the key stays readable by its owner only. This command copies the key and hands it to that user in one step, using the Rspamd image itself, so it still needs no `sudo`:
 
 ```bash
 mkdir -p home-device/spam-filter/rspamd/dkim-keys
-cp dkim/darkpipe-2026q4.private.pem home-device/spam-filter/rspamd/dkim-keys/example.com.darkpipe-2026q4.key
+docker run --rm --user 0 --entrypoint install \
+  -v "$PWD/dkim:/src:ro" \
+  -v "$PWD/home-device/spam-filter/rspamd/dkim-keys:/keys" \
+  rspamd/rspamd:latest \
+  -o _rspamd -g _rspamd -m 0600 \
+  /src/darkpipe-2026q4.private.pem /keys/example.com.darkpipe-2026q4.key
 ```
+
+Don't use a plain `cp` here: the copy stays owned by you, Rspamd can't read it, and your mail goes out unsigned, so the DKIM check in step 6 fails.
 
 DNS takes 5–60 minutes to propagate. Then validate, and only go on once every check passes:
 
