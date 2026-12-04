@@ -11,7 +11,7 @@ https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/releases/latest/downloa
 
 where `<os>` is `linux` or `darwin` and `<arch>` is `amd64` or `arm64`.
 
-See [How to deploy DarkPipe](../quickstart.md) for where these tools fit in a deployment, and [Migrate existing mail](../migration.md) for migration workflows.
+See the [Quick Start](../../README.md#quick-start) for where these tools fit in a deployment, and [Migrate existing mail](../migration.md) for migration workflows.
 
 ## dns-setup
 

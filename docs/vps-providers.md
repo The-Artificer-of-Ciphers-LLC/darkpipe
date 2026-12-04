@@ -195,7 +195,7 @@ After selecting a provider and provisioning a VPS:
 1. **Set hostname**: `hostnamectl set-hostname relay.yourdomain.com`
 2. **Configure reverse DNS**: Set PTR record in provider's control panel
 3. **Verify port 25**: Run validation procedure above
-4. **Install the DarkPipe relay**: Follow [Quick Start](quickstart.md) step 1 and step 5
+4. **Install the DarkPipe relay**: Follow the [Quick Start](../README.md#quick-start) steps 1 and 5
 5. **Configure monitoring**: See the [Configuration reference](configuration.md#monitoring) — the dashboard is served by the profile server on the home device
 
 ## Frequently Asked Questions

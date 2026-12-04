@@ -537,7 +537,8 @@ docker stats
 - [GitHub Issues](https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/issues) - Report bugs
 
 **Documentation:**
-- [Quick Start Guide](quickstart.md)
+- [Quick Start](../README.md#quick-start)
+- [Deployment options and details](quickstart.md)
 - [Configuration Reference](configuration.md)
 - [Architecture Overview](architecture.md)
 - [Security Model](security.md)
