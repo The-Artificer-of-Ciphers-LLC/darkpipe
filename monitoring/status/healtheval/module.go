@@ -67,27 +67,43 @@ func (m *DefaultModule) Evaluate(s Snapshot) Evaluation {
 		}
 	}
 
-	if s.HealthStatus == "down" { add("health.down", "unhealthy", "health status is down") }
-	if s.QueueStuck > 0 { add("queue.stuck", "unhealthy", "queue has stuck messages") }
-	if s.QueueDepth > m.policy.QueueDepthCritical { add("queue.depth.critical", "unhealthy", "queue depth above critical threshold") }
+	if s.HealthStatus == "down" {
+		add("health.down", "unhealthy", "health status is down")
+	}
+	if s.QueueStuck > 0 {
+		add("queue.stuck", "unhealthy", "queue has stuck messages")
+	}
+	if s.QueueDepth > m.policy.QueueDepthCritical {
+		add("queue.depth.critical", "unhealthy", "queue depth above critical threshold")
+	} else if s.QueueDepth > m.policy.QueueDepthWarn {
+		add("queue.depth.warn", "degraded", "queue depth above warning threshold")
+	}
 	if s.Total > 0 {
 		bounce := float64(s.Bounced) / float64(s.Total)
-		if bounce > m.policy.BounceRateCritical { add("delivery.bounce.critical", "unhealthy", "bounce rate above critical threshold") }
+		if bounce > m.policy.BounceRateCritical {
+			add("delivery.bounce.critical", "unhealthy", "bounce rate above critical threshold")
+		}
 	}
 	if s.DaysUntilCertExpiry > 0 && s.DaysUntilCertExpiry <= m.policy.CertDaysCritical {
 		add("cert.expiry.critical", "unhealthy", "certificate expiry in critical window")
 	} else if s.HasCerts && s.DaysUntilCertExpiry <= 0 {
 		add("cert.expiry.critical", "unhealthy", "certificate expired")
-	}
-
-	if s.QueueDepth > m.policy.QueueDepthWarn { add("queue.depth.warn", "degraded", "queue depth above warning threshold") }
-	if s.DaysUntilCertExpiry > 0 && s.DaysUntilCertExpiry <= m.policy.CertDaysWarn {
+	} else if s.DaysUntilCertExpiry > 0 && s.DaysUntilCertExpiry <= m.policy.CertDaysWarn {
 		add("cert.expiry.warn", "degraded", "certificate expiry in warning window")
 	}
+
+	nonTunnelWarnAdded := false
 	for _, c := range s.Checks {
-		if c.Status != "ok" {
+		if c.Status == "ok" {
+			continue
+		}
+		if c.Name == "tunnel" {
+			add("tunnel.down", "unhealthy", "WireGuard/mTLS tunnel is not responding")
+			continue
+		}
+		if !nonTunnelWarnAdded {
 			add("health.check.warn", "degraded", "one or more health checks not ok")
-			break
+			nonTunnelWarnAdded = true
 		}
 	}
 

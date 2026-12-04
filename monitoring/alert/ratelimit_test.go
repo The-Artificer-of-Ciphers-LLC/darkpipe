@@ -40,15 +40,18 @@ func TestRateLimiter_ShouldSend_WithinWindow(t *testing.T) {
 }
 
 func TestRateLimiter_ShouldSend_AfterWindow(t *testing.T) {
-	limiter := NewRateLimiter(50 * time.Millisecond)
+	current := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	limiter := NewRateLimiterWithClock(50*time.Millisecond, func() time.Time {
+		return current
+	})
 
 	// First call
 	if !limiter.ShouldSend("cert_expiry") {
 		t.Fatal("Expected first ShouldSend to return true")
 	}
 
-	// Wait for window to expire
-	time.Sleep(60 * time.Millisecond)
+	// Advance clock past window
+	current = current.Add(60 * time.Millisecond)
 
 	// Second call after window should succeed
 	if !limiter.ShouldSend("cert_expiry") {

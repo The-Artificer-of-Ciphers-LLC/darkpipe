@@ -6,14 +6,20 @@
 package alert
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/smtp"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
+
+	"github.com/darkpipe/darkpipe/monitoring/status/healtheval"
 )
 
 // Severity represents the urgency level of an alert.
@@ -50,18 +56,33 @@ type AlertChannel interface {
 	Name() string
 }
 
-// EmailChannel sends alerts via email using sendmail.
-type EmailChannel struct {
-	adminEmail string // Recipient email address
+// SendMailFunc sends an email via SMTP. Defaults to net/smtp.SendMail.
+type SendMailFunc func(addr string, a smtp.Auth, from string, to []string, msg []byte) error
+
+// EmailConfig configures SMTP email alert delivery.
+type EmailConfig struct {
+	SMTPAddr string
+	From     string
+	To       string
+	SendMail SendMailFunc
 }
 
-// NewEmailChannel creates an email notification channel.
-// adminEmail can be provided directly or via MONITOR_ALERT_EMAIL env var.
-func NewEmailChannel(adminEmail string) *EmailChannel {
-	if adminEmail == "" {
-		adminEmail = os.Getenv("MONITOR_ALERT_EMAIL")
+// EmailChannel sends alerts via SMTP.
+type EmailChannel struct {
+	config   EmailConfig
+	sendMail SendMailFunc
+}
+
+// NewEmailChannel creates an email notification channel with explicit SMTP config.
+func NewEmailChannel(cfg EmailConfig) *EmailChannel {
+	sendMail := cfg.SendMail
+	if sendMail == nil {
+		sendMail = smtp.SendMail
 	}
-	return &EmailChannel{adminEmail: adminEmail}
+	return &EmailChannel{
+		config:   cfg,
+		sendMail: sendMail,
+	}
 }
 
 func (e *EmailChannel) Name() string {
@@ -69,53 +90,92 @@ func (e *EmailChannel) Name() string {
 }
 
 func (e *EmailChannel) Send(ctx context.Context, alert Alert) error {
-	if e.adminEmail == "" {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if e.config.SMTPAddr == "" {
+		return fmt.Errorf("SMTP address not configured")
+	}
+	if e.config.From == "" {
+		return fmt.Errorf("sender email not configured")
+	}
+	if e.config.To == "" {
 		return fmt.Errorf("admin email not configured")
 	}
 
-	// Format email message
-	subject := fmt.Sprintf("[DarkPipe %s] %s", alert.Severity, alert.Title)
-
-	body := fmt.Sprintf(`Alert: %s
-Severity: %s
-Time: %s
-
-%s
-
-Details:
-`, alert.Title, alert.Severity, alert.Timestamp.Format(time.RFC3339), alert.Message)
-
-	for k, v := range alert.Details {
-		body += fmt.Sprintf("  %s: %s\n", k, v)
-	}
-
-	// Use sendmail command (assumes Postfix/sendmail is available on mail server)
-	cmd := exec.CommandContext(ctx, "sendmail", "-t")
-	emailContent := fmt.Sprintf(`To: %s
-Subject: %s
-
-%s`, e.adminEmail, subject, body)
-	cmd.Stdin = strings.NewReader(emailContent)
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("sendmail failed: %w", err)
+	msg := e.formatMessage(alert)
+	if err := e.sendMail(e.config.SMTPAddr, nil, e.config.From, []string{e.config.To}, []byte(msg)); err != nil {
+		return fmt.Errorf("smtp send failed: %w", err)
 	}
 
 	return nil
 }
 
+func (e *EmailChannel) formatMessage(alert Alert) string {
+	subject := fmt.Sprintf("[DarkPipe %s] %s", alert.Severity, alert.Title)
+
+	var body strings.Builder
+	fmt.Fprintf(&body, "Alert: %s\nSeverity: %s\nTime: %s\n\n%s\n",
+		alert.Title, alert.Severity, alert.Timestamp.Format(time.RFC3339), alert.Message)
+
+	if len(alert.Details) > 0 {
+		body.WriteString("\nDetails:\n")
+		keys := make([]string, 0, len(alert.Details))
+		for k := range alert.Details {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Fprintf(&body, "  %s: %s\n", k, alert.Details[k])
+		}
+	}
+
+	return fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
+		e.config.From, e.config.To, subject, body.String())
+}
+
+// WebhookOption configures optional behavior on WebhookChannel.
+type WebhookOption func(*WebhookChannel)
+
+// WithHTTPClient sets a custom HTTP client for webhook requests.
+func WithHTTPClient(client *http.Client) WebhookOption {
+	return func(w *WebhookChannel) {
+		if client != nil {
+			w.client = client
+		}
+	}
+}
+
+// WithRoundTripper configures the webhook HTTP client to use a custom RoundTripper.
+func WithRoundTripper(rt http.RoundTripper) WebhookOption {
+	return func(w *WebhookChannel) {
+		if rt != nil {
+			if w.client == nil {
+				w.client = &http.Client{Timeout: 10 * time.Second}
+			}
+			w.client.Transport = rt
+		}
+	}
+}
+
 // WebhookChannel sends alerts via HTTP POST to a webhook URL.
 type WebhookChannel struct {
-	url string
+	url    string
+	client *http.Client
 }
 
 // NewWebhookChannel creates a webhook notification channel.
-// url can be provided directly or via MONITOR_WEBHOOK_URL env var.
-func NewWebhookChannel(url string) *WebhookChannel {
-	if url == "" {
-		url = os.Getenv("MONITOR_WEBHOOK_URL")
+func NewWebhookChannel(url string, opts ...WebhookOption) *WebhookChannel {
+	w := &WebhookChannel{
+		url:    url,
+		client: &http.Client{Timeout: 10 * time.Second},
 	}
-	return &WebhookChannel{url: url}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(w)
+		}
+	}
+	return w
 }
 
 func (w *WebhookChannel) Name() string {
@@ -127,25 +187,27 @@ func (w *WebhookChannel) Send(ctx context.Context, alert Alert) error {
 		return fmt.Errorf("webhook URL not configured")
 	}
 
-	// Marshal alert to JSON
 	payload, err := json.Marshal(alert)
 	if err != nil {
 		return fmt.Errorf("failed to marshal alert: %w", err)
 	}
 
-	// Use curl command for HTTP POST (reusing pattern from cloud-relay/relay/notify/webhook.go)
-	cmd := exec.CommandContext(ctx, "curl",
-		"-X", "POST",
-		"-H", "Content-Type: application/json",
-		"-H", fmt.Sprintf("X-DarkPipe-Alert: %s", alert.Type),
-		"-d", string(payload),
-		"--max-time", "10",
-		"-f", // Fail on HTTP errors
-		w.url,
-	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("failed to create webhook request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-DarkPipe-Alert", string(alert.Type))
 
-	if err := cmd.Run(); err != nil {
+	resp, err := w.client.Do(req)
+	if err != nil {
 		return fmt.Errorf("webhook POST failed: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("webhook POST failed with status %d", resp.StatusCode)
 	}
 
 	return nil
@@ -232,4 +294,65 @@ func (a *AlertNotifier) Send(ctx context.Context, alert Alert) error {
 	}
 
 	return firstErr
+}
+
+// DispatchEvaluation converts triggered rules from a health evaluation into typed
+// alerts and dispatches each through the notifier.
+func (a *AlertNotifier) DispatchEvaluation(ctx context.Context, eval healtheval.Evaluation) error {
+	var firstErr error
+	now := time.Now()
+	for _, rule := range eval.Triggered {
+		alert, ok := alertFromRule(rule, now)
+		if !ok {
+			continue
+		}
+		if err := a.Send(ctx, alert); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func alertFromRule(rule healtheval.TriggeredRule, now time.Time) (Alert, bool) {
+	sev := SeverityWarn
+	if rule.Severity == "unhealthy" {
+		sev = SeverityCritical
+	}
+
+	var alertType AlertType
+	var title string
+	switch rule.ID {
+	case "cert.expiry.critical", "cert.expiry.warn":
+		alertType = AlertCertExpiry
+		title = "Certificate Expiring Soon"
+	case "queue.stuck":
+		alertType = AlertQueueBackup
+		title = "Queue Messages Stuck"
+	case "queue.depth.critical":
+		alertType = AlertQueueBackup
+		title = "Queue Depth Critical"
+	case "queue.depth.warn":
+		alertType = AlertQueueBackup
+		title = "Queue Depth Elevated"
+	case "delivery.bounce.critical":
+		alertType = AlertDeliveryFailure
+		title = "High Delivery Failure Rate"
+	case "tunnel.down":
+		alertType = AlertTunnelDown
+		title = "Tunnel Connection Down"
+	default:
+		return Alert{}, false
+	}
+
+	return Alert{
+		Type:      alertType,
+		Severity:  sev,
+		Title:     title,
+		Message:   rule.Reason,
+		Timestamp: now,
+		Details: map[string]string{
+			"rule_id":  rule.ID,
+			"severity": rule.Severity,
+		},
+	}, true
 }
