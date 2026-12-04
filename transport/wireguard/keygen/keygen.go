@@ -6,6 +6,8 @@ package keygen
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -42,22 +44,33 @@ func GenerateKeyPair() (privateKey, publicKey string, err error) {
 	return privateKey, publicKey, nil
 }
 
-// GeneratePreSharedKey generates a WireGuard pre-shared key for optional PSK support.
-// Returns base64-encoded pre-shared key.
-// Requires wireguard-tools to be installed (wg command available).
+// GeneratePreSharedKey generates a 256-bit WireGuard pre-shared key using crypto/rand.
+// Returns a 44-character base64.StdEncoding-encoded key providing symmetric quantum resistance.
 func GeneratePreSharedKey() (string, error) {
-	// Check if wg command is available
-	if _, err := exec.LookPath("wg"); err != nil {
-		return "", fmt.Errorf("wg command not found: install wireguard-tools (apt install wireguard-tools)")
-	}
-
-	// Generate pre-shared key using wg genpsk
-	genPskCmd := exec.Command("wg", "genpsk")
-	var pskOut bytes.Buffer
-	genPskCmd.Stdout = &pskOut
-	if err := genPskCmd.Run(); err != nil {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
 		return "", fmt.Errorf("failed to generate pre-shared key: %w", err)
 	}
+	return base64.StdEncoding.EncodeToString(raw[:]), nil
+}
 
-	return strings.TrimSpace(pskOut.String()), nil
+// ValidatePreSharedKey validates a base64-encoded 256-bit WireGuard pre-shared key.
+// It checks that psk is valid base64.StdEncoding, decodes to exactly 32 bytes,
+// and is not all-zero bytes.
+func ValidatePreSharedKey(psk string) error {
+	decoded, err := base64.StdEncoding.DecodeString(psk)
+	if err != nil {
+		return fmt.Errorf("invalid base64 pre-shared key: %w", err)
+	}
+	if len(decoded) != 32 {
+		return fmt.Errorf("invalid pre-shared key length: got %d bytes, want 32", len(decoded))
+	}
+	var zero byte
+	for _, b := range decoded {
+		zero |= b
+	}
+	if zero == 0 {
+		return fmt.Errorf("invalid pre-shared key: key must not be all zeros")
+	}
+	return nil
 }

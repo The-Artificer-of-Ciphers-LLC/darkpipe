@@ -45,25 +45,58 @@ func TestGenerateKeyPair(t *testing.T) {
 }
 
 func TestGeneratePreSharedKey(t *testing.T) {
-	// Skip test if wg binary is not available
-	if _, err := exec.LookPath("wg"); err != nil {
-		t.Skip("wg command not found, skipping test (install wireguard-tools)")
-	}
-
-	psk, err := GeneratePreSharedKey()
+	psk1, err := GeneratePreSharedKey()
 	if err != nil {
 		t.Fatalf("GeneratePreSharedKey failed: %v", err)
 	}
 
-	// Verify pre-shared key
-	if psk == "" {
-		t.Error("pre-shared key is empty")
-	}
-	if len(psk) != 44 {
-		t.Errorf("pre-shared key has incorrect length: got %d, want 44", len(psk))
+	if len(psk1) != 44 {
+		t.Errorf("pre-shared key has incorrect length: got %d, want 44", len(psk1))
 	}
 
-	t.Logf("Generated pre-shared key: %s", psk)
+	if err := ValidatePreSharedKey(psk1); err != nil {
+		t.Errorf("ValidatePreSharedKey failed for generated PSK: %v", err)
+	}
+
+	psk2, err := GeneratePreSharedKey()
+	if err != nil {
+		t.Fatalf("second GeneratePreSharedKey failed: %v", err)
+	}
+	if psk1 == psk2 {
+		t.Error("two calls to GeneratePreSharedKey produced identical keys")
+	}
+}
+
+func TestValidatePreSharedKey(t *testing.T) {
+	validPSK, err := GeneratePreSharedKey()
+	if err != nil {
+		t.Fatalf("GeneratePreSharedKey failed: %v", err)
+	}
+
+	allZeros := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	shortKey := "AAAA"
+	badBase64 := "not-valid-base64!!!"
+
+	tests := []struct {
+		name    string
+		psk     string
+		wantErr bool
+	}{
+		{name: "valid", psk: validPSK, wantErr: false},
+		{name: "empty", psk: "", wantErr: true},
+		{name: "bad base64", psk: badBase64, wantErr: true},
+		{name: "wrong length", psk: shortKey, wantErr: true},
+		{name: "all zeros", psk: allZeros, wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidatePreSharedKey(tc.psk)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("ValidatePreSharedKey(%q) error = %v, wantErr %v", tc.psk, err, tc.wantErr)
+			}
+		})
+	}
 }
 
 func TestGenerateKeyPairWithoutWG(t *testing.T) {
