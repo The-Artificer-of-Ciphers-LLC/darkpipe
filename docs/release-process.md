@@ -110,6 +110,11 @@ Hardcoded container version pins quickly go stale, leaving users exposed to know
 
 > **Note on `CI Gate` for automated PRs:** `upstream-watch.yml` uses `secrets.UPSTREAM_WATCH_TOKEN` when configured, falling back to `secrets.GITHUB_TOKEN`. Because GitHub Actions does not trigger `pull_request` workflows from `GITHUB_TOKEN`, if `UPSTREAM_WATCH_TOKEN` is not set, close and reopen the generated PR (or push an empty commit) so `CI Gate` runs before merging.
 
+### Automated Dependabot Auto-Merge & Coalesced Point Releases
+
+- **Dependabot grouping & auto-merge (`.github/dependabot.yml`, `.github/workflows/dependabot-auto-merge.yml`):** Weekly minor/patch updates are grouped per ecosystem and automatically approved + queued for squash auto-merge once `CI Gate` and `CodeQL` pass. Major version bumps are left ungrouped and require manual review.
+- **Automated security point releases (`.github/workflows/auto-point-release.yml`):** When shipped runtime dependency files (`go.mod`/`go.sum` across the three Go modules or `deploy/upstream-containers.json`) are updated on `main`, `Auto Point Release` waits until any queued Go Dependabot PRs finish auto-merging and then invokes the 4-checkpoint `release.yml` pipeline to tag and publish `vX.Y.(Z+1)`. A daily `06:30 UTC` schedule acts as a safety sweep so coalesced updates are never missed.
+
 ### Maintainer Point-Release Checklist
 
 When a `security` / `point-release` PR is opened (or an urgent CVE is reported):

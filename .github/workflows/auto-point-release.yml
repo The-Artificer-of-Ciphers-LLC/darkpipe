@@ -1,0 +1,125 @@
+name: Auto Point Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'deploy/setup/go.mod'
+      - 'deploy/setup/go.sum'
+      - 'home-device/profiles/go.mod'
+      - 'home-device/profiles/go.sum'
+      - 'deploy/upstream-containers.json'
+  schedule:
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: auto-point-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write
+  pull-requests: read
+
+jobs:
+  prepare:
+    name: Check Release Eligibility
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.eval.outputs.should_release }}
+      next_tag: ${{ steps.eval.outputs.next_tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Evaluate whether a point release is needed
+        id: eval
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          git fetch --tags --force
+
+          LATEST_TAG=$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+          if [ -z "$LATEST_TAG" ]; then
+            echo "No existing vX.Y.Z tag found; cannot compute next point release." >&2
+            exit 1
+          fi
+          echo "Latest semver tag: $LATEST_TAG"
+
+          if git tag --points-at HEAD | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "HEAD is already tagged with a semver release; skipping."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            DEP_FILES=(
+              go.mod
+              go.sum
+              deploy/setup/go.mod
+              deploy/setup/go.sum
+              home-device/profiles/go.mod
+              home-device/profiles/go.sum
+              deploy/upstream-containers.json
+            )
+
+            if git diff --quiet "${LATEST_TAG}..HEAD" -- "${DEP_FILES[@]}"; then
+              echo "No shipped runtime dependency files changed since ${LATEST_TAG}; skipping."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            MATCHING_COMMITS=$(git log "${LATEST_TAG}..HEAD" --format='%an|%s' -- "${DEP_FILES[@]}" | grep -Ei '^(dependabot\[bot\]|.*\|(chore\(deps\)|fix\(deps\)|security\(|chore\(containers\)))' || true)
+            if [ -z "$MATCHING_COMMITS" ]; then
+              echo "Dependency file changes since ${LATEST_TAG} are not dependency/security updates; skipping."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            OPEN_PRS_JSON=$(gh pr list --repo "$REPO" --author "app/dependabot" --state open --limit 100 --json number,headRefName,autoMergeRequest,statusCheckRollup)
+            QUEUED_GO_COUNT=$(echo "$OPEN_PRS_JSON" | python3 -c "
+          import sys, json
+          prs = json.load(sys.stdin)
+          count = 0
+          for pr in prs:
+              if pr.get('autoMergeRequest') is None:
+                  continue
+              if not pr.get('headRefName', '').startswith('dependabot/go_modules/'):
+                  continue
+              checks = pr.get('statusCheckRollup') or []
+              ci_gate_failed = any(c.get('name') == 'CI Gate' and c.get('conclusion') == 'FAILURE' for c in checks)
+              if not ci_gate_failed:
+                  count += 1
+          print(count)
+          ")
+            if [ "$QUEUED_GO_COUNT" -gt 0 ]; then
+              echo "Deferring point release while ${QUEUED_GO_COUNT} queued Go Dependabot PR(s) finish auto-merging"
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          VERSION="${LATEST_TAG#v}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+          NEXT_TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+          echo "Next point release tag: $NEXT_TAG"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "next_tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Build & Publish Point Release
+    needs: [prepare]
+    if: needs.prepare.outputs.should_release == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.next_tag }}
+      publish: true
+    permissions:
+      contents: write
+      packages: write

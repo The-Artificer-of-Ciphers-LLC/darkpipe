@@ -4,23 +4,58 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      go-root-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "gomod"
     directory: "/deploy/setup"
     schedule:
       interval: "weekly"
+    groups:
+      go-setup-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "gomod"
     directory: "/home-device/profiles"
     schedule:
       interval: "weekly"
+    groups:
+      go-profiles-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "npm"
     directory: "/website"
     schedule:
       interval: "weekly"
+    groups:
+      website-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      github-actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

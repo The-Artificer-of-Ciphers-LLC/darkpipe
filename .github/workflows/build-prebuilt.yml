@@ -41,14 +41,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Resolve version tags
+        id: ver
+        run: |
+          RAW_TAG="${{ inputs.tag || github.ref_name }}"
+          if [[ "$RAW_TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            VER="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+            MAJ_MIN="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+            echo "is_semver=true" >> "$GITHUB_OUTPUT"
+            echo "version=${VER}" >> "$GITHUB_OUTPUT"
+            echo "major_minor=${MAJ_MIN}" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_semver=false" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "major_minor=" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}/cloud-relay
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ steps.ver.outputs.version }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
+            type=raw,value=v${{ steps.ver.outputs.version }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
+            type=raw,value=${{ steps.ver.outputs.major_minor }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
             type=raw,value=latest
 
       - uses: docker/build-push-action@v7
@@ -96,14 +112,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Resolve version tags
+        id: ver
+        run: |
+          RAW_TAG="${{ inputs.tag || github.ref_name }}"
+          if [[ "$RAW_TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            VER="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+            MAJ_MIN="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+            echo "is_semver=true" >> "$GITHUB_OUTPUT"
+            echo "version=${VER}" >> "$GITHUB_OUTPUT"
+            echo "major_minor=${MAJ_MIN}" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_semver=false" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "major_minor=" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}/home-${{ matrix.mail }}
           tags: |
-            type=semver,pattern={{version}},suffix=-${{ matrix.stack }}
-            type=semver,pattern=v{{version}},suffix=-${{ matrix.stack }}
-            type=semver,pattern={{major}}.{{minor}},suffix=-${{ matrix.stack }}
+            type=raw,value=${{ steps.ver.outputs.version }}-${{ matrix.stack }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
+            type=raw,value=v${{ steps.ver.outputs.version }}-${{ matrix.stack }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
+            type=raw,value=${{ steps.ver.outputs.major_minor }}-${{ matrix.stack }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
             type=raw,value=${{ matrix.stack }}
             type=raw,value=latest
 
@@ -138,14 +170,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Resolve version tags
+        id: ver
+        run: |
+          RAW_TAG="${{ inputs.tag || github.ref_name }}"
+          if [[ "$RAW_TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            VER="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+            MAJ_MIN="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+            echo "is_semver=true" >> "$GITHUB_OUTPUT"
+            echo "version=${VER}" >> "$GITHUB_OUTPUT"
+            echo "major_minor=${MAJ_MIN}" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_semver=false" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "major_minor=" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}/home-profile-server
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ steps.ver.outputs.version }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
+            type=raw,value=v${{ steps.ver.outputs.version }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
+            type=raw,value=${{ steps.ver.outputs.major_minor }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
             type=raw,value=latest
 
       - uses: docker/build-push-action@v7
