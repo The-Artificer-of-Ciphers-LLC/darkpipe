@@ -34,7 +34,7 @@ These providers allow port 25 access, though some require account verification o
 | Provider | Port 25 | Notes | Tested |
 |----------|---------|-------|--------|
 | **Vultr** | Yes (after account verification) | New accounts may be restricted initially. Contact support with legitimate use case. Typically approved within 24 hours. | No |
-| **Hetzner** | Yes | Available on all plans. Strong EU privacy laws (GDPR). Excellent price/performance. Popular for self-hosted mail. | No |
+| **Hetzner** | Yes (on request, after one month and a paid first invoice) | Ports 25 and 465 are blocked by default on all Hetzner Cloud servers. Once the account is a month old and the first invoice is paid, you can file a limit request to unblock them; Hetzner decides case by case ([Hetzner Cloud FAQ](https://docs.hetzner.com/cloud/servers/faq/)). Strong EU privacy laws (GDPR). Excellent price/performance. | No |
 | **OVH/OVHcloud** | Yes | Must manually configure reverse DNS (PTR record) via control panel. Available in EU, US, Canada, Asia. | No |
 | **Linode/Akamai** | Yes (after account age) | New accounts may have restrictions. Typically opens after 7-14 days or via support ticket. Good documentation for mail server setup. | No |
 | **BuyVM** | Yes | Explicitly SMTP-friendly. Known for allowing services other hosts block. Smaller provider but reliable. Limited regions (US, Luxembourg). | No |
@@ -172,17 +172,16 @@ Even the smallest VPS bandwidth allocations (500 GB - 1 TB/month) are more than 
 
 For most users, we recommend:
 
-**Provider**: Hetzner or Vultr
+**Provider**: Vultr or Hetzner (both need port 25 unblocked on request; see the table above and ask before you start)
 **Plan**: Smallest VPS (1 vCPU, 1 GB RAM, 20 GB SSD)
 **Cost**: ~$3-6/month
 **Location**: Closest to your primary email contacts (US East for US-based, EU for European)
 
-### Example: Hetzner CX11
+### Example: Hetzner Cloud
 
-- **Cost**: €3.79/month (~$4.50/month)
-- **Specs**: 1 vCPU (AMD), 2 GB RAM, 20 GB SSD, 20 TB traffic
-- **Location**: Germany, Finland, US (Virginia, Oregon)
-- **Port 25**: Open by default
+- **Plan**: The smallest shared-vCPU plan is plenty. Plan names and prices change, so check [hetzner.com/cloud](https://www.hetzner.com/cloud/) for current ones.
+- **Location**: Germany, Finland, Singapore, US (Virginia, Oregon)
+- **Port 25**: Blocked by default. Request unblocking once the account is a month old and the first invoice is paid ([Hetzner Cloud FAQ](https://docs.hetzner.com/cloud/servers/faq/)). Plan for this wait before your first deployment.
 - **Reverse DNS**: Configurable via web console
 - **IPv6**: Included
 
