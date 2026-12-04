@@ -6,105 +6,111 @@ package provider
 
 import (
 	"context"
-	"os"
+	"errors"
 	"testing"
+
+	"github.com/darkpipe/darkpipe/dns/config"
 )
 
-// Note: These tests rely on actual DNS queries to public DNS servers.
-// In a production environment, you might want to mock the DNS client.
-// For now, we test with known domains that use these providers.
+func staticLookup(hosts []string, err error) NSLookup {
+	return NSLookupFunc(func(ctx context.Context, domain string) ([]string, error) {
+		return hosts, err
+	})
+}
 
 func TestDetectProvider_Cloudflare(t *testing.T) {
-	// cloudflare.com uses Cloudflare nameservers
 	ctx := context.Background()
-	provider, err := DetectProvider(ctx, "cloudflare.com")
+	p, err := DetectProviderWithLookup(ctx, "cloudflare.com", staticLookup([]string{"ns1.cloudflare.com.", "ns2.cloudflare.com."}, nil))
 	if err != nil {
-		t.Fatalf("DetectProvider failed: %v", err)
+		t.Fatalf("DetectProviderWithLookup failed: %v", err)
 	}
-
-	if provider != "cloudflare" {
-		t.Errorf("Expected provider 'cloudflare', got '%s'", provider)
+	if p != "cloudflare" {
+		t.Errorf("Expected provider 'cloudflare', got '%s'", p)
 	}
 }
 
 func TestDetectProvider_Route53(t *testing.T) {
-	// aws.amazon.com uses Route53 nameservers
 	ctx := context.Background()
-	provider, err := DetectProvider(ctx, "aws.amazon.com")
+	p, err := DetectProviderWithLookup(ctx, "aws.amazon.com", staticLookup([]string{"ns-123.awsdns-12.com.", "ns-456.awsdns-34.net."}, nil))
 	if err != nil {
-		t.Fatalf("DetectProvider failed: %v", err)
+		t.Fatalf("DetectProviderWithLookup failed: %v", err)
 	}
-
-	if provider != "route53" {
-		t.Errorf("Expected provider 'route53', got '%s'", provider)
+	if p != "route53" {
+		t.Errorf("Expected provider 'route53', got '%s'", p)
 	}
 }
 
 func TestDetectProvider_Unknown(t *testing.T) {
-	// google.com uses Google nameservers (not Cloudflare or Route53)
 	ctx := context.Background()
-	provider, err := DetectProvider(ctx, "google.com")
+	p, err := DetectProviderWithLookup(ctx, "google.com", staticLookup([]string{"ns1.google.com."}, nil))
 	if err != nil {
-		t.Fatalf("DetectProvider failed: %v", err)
+		t.Fatalf("DetectProviderWithLookup failed: %v", err)
 	}
-
-	if provider != "unknown" {
-		t.Errorf("Expected provider 'unknown', got '%s'", provider)
-	}
-}
-
-func TestDetectProvider_InvalidDomain(t *testing.T) {
-	// Non-existent domain should return unknown, not error
-	ctx := context.Background()
-	provider, err := DetectProvider(ctx, "thisisnotarealdomainthatexists12345.com")
-
-	// Some DNS servers may return NXDOMAIN error, others may return empty answer
-	// Both cases should be handled gracefully
-	if err != nil && provider != "unknown" {
-		// If error is returned, it should be a DNS query error (acceptable)
-		t.Logf("Got expected error for invalid domain: %v", err)
-	} else if provider != "unknown" {
-		t.Errorf("Expected provider 'unknown' for invalid domain, got '%s'", provider)
+	if p != "unknown" {
+		t.Errorf("Expected provider 'unknown', got '%s'", p)
 	}
 }
 
-func TestNewProviderFromDetection_Unknown(t *testing.T) {
-	// Unknown provider should return error with manual guide message
+func TestDetectProvider_EmptyNS(t *testing.T) {
 	ctx := context.Background()
-	provider, err := NewProviderFromDetection(ctx, "google.com", nil)
+	p, err := DetectProviderWithLookup(ctx, "thisisnotarealdomainthatexists12345.com", staticLookup(nil, nil))
+	if err != nil {
+		t.Fatalf("DetectProviderWithLookup failed: %v", err)
+	}
+	if p != "unknown" {
+		t.Errorf("Expected provider 'unknown' for empty NS, got '%s'", p)
+	}
+}
 
+func TestDetectProvider_LookupError(t *testing.T) {
+	ctx := context.Background()
+	_, err := DetectProviderWithLookup(ctx, "example.com", staticLookup(nil, errors.New("dns unreachable")))
 	if err == nil {
-		t.Error("Expected error for unknown provider")
-	}
-
-	if provider != nil {
-		t.Error("Expected nil provider for unknown provider")
-	}
-
-	if err != nil && len(err.Error()) > 0 {
-		if !contains(err.Error(), "DNS provider could not be detected") {
-			t.Errorf("Error message should mention manual guide, got: %s", err.Error())
-		}
+		t.Fatal("Expected error when NS lookup fails")
 	}
 }
 
-func TestNewProviderFromDetection_NotRegistered(t *testing.T) {
-	// Providers register themselves on import
-	// Without importing them, they won't be in the registry
+func TestDetectionResolver_UnknownReturnsManualGuideError(t *testing.T) {
 	ctx := context.Background()
-
-	// Save and clear environment to prevent accidental auth
-	oldToken := os.Getenv("CLOUDFLARE_API_TOKEN")
-	os.Setenv("CLOUDFLARE_API_TOKEN", "")
-	defer os.Setenv("CLOUDFLARE_API_TOKEN", oldToken)
-
-	// Test Cloudflare detection - provider not imported, so not registered
-	_, err := NewProviderFromDetection(ctx, "cloudflare.com", nil)
-	if err == nil {
-		t.Error("Expected error for unregistered provider")
+	r := NewDetectionResolver(NewRegistry(), staticLookup([]string{"ns1.google.com."}, nil), nil)
+	zc, err := r.Resolve(ctx, "google.com")
+	if zc != nil {
+		t.Errorf("Expected nil ZoneClient for unknown provider, got %v", zc)
 	}
-	if err != nil && !contains(err.Error(), "not registered") {
+	var manualErr ErrManualGuideRequired
+	if !errors.As(err, &manualErr) {
+		t.Fatalf("Expected ErrManualGuideRequired, got %v", err)
+	}
+	if manualErr.Domain != "google.com" || manualErr.Provider != "unknown" {
+		t.Errorf("Unexpected ErrManualGuideRequired fields: %+v", manualErr)
+	}
+}
+
+func TestDetectionResolver_NotRegistered(t *testing.T) {
+	ctx := context.Background()
+	reg := NewRegistry()
+	r := NewDetectionResolver(reg, staticLookup([]string{"ns1.cloudflare.com."}, nil), nil)
+	_, err := r.Resolve(ctx, "cloudflare.com")
+	if err == nil {
+		t.Fatal("Expected error for unregistered provider")
+	}
+	if !contains(err.Error(), "not registered") {
 		t.Errorf("Expected 'not registered' error, got: %s", err.Error())
+	}
+}
+
+func TestDetectionResolver_ConfigServersFallback(t *testing.T) {
+	cfg := &config.DNSConfig{
+		Domain:     "example.com",
+		DNSServers: []string{"1.1.1.1:53"},
+	}
+	r := NewDetectionResolver(NewRegistry(), nil, cfg)
+	if r.Config != cfg {
+		t.Fatalf("Expected Config to be wired on DetectionResolver")
+	}
+	l, ok := r.Lookup.(miekgNSLookup)
+	if !ok || len(l.servers) != 1 || l.servers[0] != "1.1.1.1:53" {
+		t.Fatalf("Expected miekgNSLookup to receive cfg.DNSServers, got %#v", r.Lookup)
 	}
 }
 

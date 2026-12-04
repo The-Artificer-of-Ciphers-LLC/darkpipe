@@ -14,26 +14,35 @@ import (
 	"github.com/cloudflare/cloudflare-go/v6/dns"
 	"github.com/cloudflare/cloudflare-go/v6/option"
 	"github.com/cloudflare/cloudflare-go/v6/zones"
+	dnscfg "github.com/darkpipe/darkpipe/dns/config"
 	"github.com/darkpipe/darkpipe/dns/provider"
 )
 
-// Compile-time interface check
-var _ provider.DNSProvider = (*Client)(nil)
+// Compile-time interface checks
+var (
+	_ provider.DNSProvider = (*Client)(nil)
+	_ provider.ZoneClient  = (*Client)(nil)
+)
 
 // Register the Cloudflare provider on package import
 func init() {
-	provider.RegisterProvider("cloudflare", func(ctx context.Context) (provider.DNSProvider, error) {
+	provider.RegisterZoneClient("cloudflare", func(ctx context.Context, domain string, cfg *dnscfg.DNSConfig) (provider.ZoneClient, error) {
 		apiToken := os.Getenv("CLOUDFLARE_API_TOKEN")
 		if apiToken == "" {
 			return nil, fmt.Errorf("CLOUDFLARE_API_TOKEN environment variable is required for Cloudflare DNS provider")
 		}
-		return NewClient(apiToken)
+		if domain == "" && cfg != nil {
+			domain = cfg.Domain
+		}
+		return NewZoneClient(ctx, apiToken, domain)
 	})
 }
 
-// Client implements the DNSProvider interface for Cloudflare.
+// Client implements ZoneClient and DNSProvider for Cloudflare.
 type Client struct {
 	client *cloudflare.Client
+	domain string
+	zoneID string
 }
 
 // NewClient creates a new Cloudflare DNS provider client.
@@ -48,6 +57,55 @@ func NewClient(apiToken string) (*Client, error) {
 	return &Client{
 		client: client,
 	}, nil
+}
+
+// NewZoneClient creates a Cloudflare Client bound to domain and its resolved zone ID.
+func NewZoneClient(ctx context.Context, apiToken, domain string) (*Client, error) {
+	c, err := NewClient(apiToken)
+	if err != nil {
+		return nil, err
+	}
+	zoneID, err := c.GetZoneID(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	c.domain = domain
+	c.zoneID = zoneID
+	return c, nil
+}
+
+// Domain returns the bound base domain.
+func (c *Client) Domain() string {
+	return c.domain
+}
+
+// ZoneID returns the bound Cloudflare zone ID.
+func (c *Client) ZoneID() string {
+	return c.zoneID
+}
+
+// Capabilities returns the supported operations and record types for Cloudflare.
+func (c *Client) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		CanCreate: true,
+		CanUpdate: true,
+		CanList:   true,
+		CanDelete: false,
+		Types: map[string]bool{
+			"TXT":   true,
+			"MX":    true,
+			"CNAME": true,
+			"A":     true,
+			"SRV":   false,
+		},
+	}
+}
+
+func (c *Client) resolveZoneID(ctx context.Context, name string) (string, error) {
+	if c.zoneID != "" {
+		return c.zoneID, nil
+	}
+	return c.GetZoneID(ctx, extractDomain(name))
 }
 
 // GetZoneID retrieves the zone ID for a given domain.
@@ -68,30 +126,11 @@ func (c *Client) GetZoneID(ctx context.Context, domain string) (string, error) {
 	return zoneList.Result[0].ID, nil
 }
 
-// CreateRecord creates a new DNS record.
-// Before creating SPF records, checks for existing SPF and updates instead.
+// CreateRecord creates a new DNS record in the bound zone.
 func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
-	zoneID, err := c.GetZoneID(ctx, extractDomain(rec.Name))
+	zoneID, err := c.resolveZoneID(ctx, rec.Name)
 	if err != nil {
 		return err
-	}
-
-	// Check for existing SPF record (pitfall #8: multiple SPF records break authentication)
-	if rec.Type == "TXT" && strings.HasPrefix(rec.Content, "v=spf1") {
-		existing, err := c.ListRecords(ctx, provider.RecordFilter{
-			Type: "TXT",
-			Name: rec.Name,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to check for existing SPF record: %w", err)
-		}
-
-		// If SPF record already exists, update it instead
-		for _, existingRec := range existing {
-			if strings.HasPrefix(existingRec.Content, "v=spf1") {
-				return c.UpdateRecord(ctx, existingRec.ID, rec)
-			}
-		}
 	}
 
 	// Build DNS record params based on type
@@ -150,7 +189,7 @@ func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
 
 // UpdateRecord updates an existing DNS record.
 func (c *Client) UpdateRecord(ctx context.Context, recordID string, rec provider.Record) error {
-	zoneID, err := c.GetZoneID(ctx, extractDomain(rec.Name))
+	zoneID, err := c.resolveZoneID(ctx, rec.Name)
 	if err != nil {
 		return err
 	}
@@ -211,7 +250,7 @@ func (c *Client) UpdateRecord(ctx context.Context, recordID string, rec provider
 
 // ListRecords lists DNS records matching the filter.
 func (c *Client) ListRecords(ctx context.Context, filter provider.RecordFilter) ([]provider.Record, error) {
-	zoneID, err := c.GetZoneID(ctx, extractDomain(filter.Name))
+	zoneID, err := c.resolveZoneID(ctx, filter.Name)
 	if err != nil {
 		return nil, err
 	}

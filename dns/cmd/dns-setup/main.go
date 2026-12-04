@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/darkpipe/darkpipe/dns/config"
 	"github.com/darkpipe/darkpipe/dns/records"
 	setupmodule "github.com/darkpipe/darkpipe/dns/setup"
 	"github.com/darkpipe/darkpipe/dns/validator"
@@ -27,11 +28,13 @@ var (
 	relayIP       = flag.String("relay-ip", "", "Cloud relay public IP (required)")
 
 	// Mode flags
-	apply         = flag.Bool("apply", false, "Actually create DNS records (dry-run by default)")
-	validateOnly  = flag.Bool("validate-only", false, "Only validate existing DNS records")
-	rotateDKIM    = flag.Bool("rotate-dkim", false, "Rotate DKIM key (generate new selector)")
-	jsonOutput    = flag.Bool("json", false, "JSON output mode")
-	verboseOutput = flag.Bool("verbose", false, "Verbose output (include per-record apply details)")
+	apply            = flag.Bool("apply", false, "Actually create DNS records (dry-run by default)")
+	validateOnly     = flag.Bool("validate-only", false, "Only validate existing DNS records")
+	rotateDKIM       = flag.Bool("rotate-dkim", false, "Rotate DKIM key (generate new selector)")
+	forceRotate      = flag.Bool("force-rotate", false, "Force DKIM key rotation even if within the same quarter")
+	lastRotationFile = flag.String("last-rotation-file", "", "Path to DKIM last-rotation timestamp file (default: <dkim-key-dir>/.last-rotation)")
+	jsonOutput       = flag.Bool("json", false, "JSON output mode")
+	verboseOutput    = flag.Bool("verbose", false, "Verbose output (include per-record apply details)")
 
 	// DKIM flags
 	dkimKeyDir        = flag.String("dkim-key-dir", "/etc/darkpipe/dkim", "DKIM key storage location")
@@ -54,13 +57,13 @@ func main() {
 	flag.Parse()
 
 	// Override from environment variables if not set via flags
-	loadEnvDefaults()
+	dnsCfg := loadEnvDefaults()
 
 	ctx := context.Background()
 
 	// Validate-only mode
 	if *validateOnly {
-		if err := runValidateOnly(ctx); err != nil {
+		if err := runValidateOnly(ctx, dnsCfg); err != nil {
 			fmt.Fprintf(os.Stderr, "Validation failed: %v\n", err)
 			os.Exit(1)
 		}
@@ -69,7 +72,7 @@ func main() {
 
 	// Rotate DKIM mode
 	if *rotateDKIM {
-		if err := runRotateDKIM(ctx); err != nil {
+		if err := runRotateDKIM(ctx, dnsCfg); err != nil {
 			fmt.Fprintf(os.Stderr, "DKIM rotation failed: %v\n", err)
 			os.Exit(1)
 		}
@@ -77,13 +80,56 @@ func main() {
 	}
 
 	// Default mode: full DNS setup
-	if err := runFullSetup(ctx); err != nil {
+	if err := runFullSetup(ctx, dnsCfg); err != nil {
 		fmt.Fprintf(os.Stderr, "DNS setup failed: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func loadEnvDefaults() {
+func loadEnvDefaults() *config.DNSConfig {
+	setFlags := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) {
+		setFlags[f.Name] = true
+	})
+
+	envCfg, err := config.LoadFromEnv()
+	if err == nil && envCfg != nil {
+		if !setFlags["domain"] {
+			*domain = envCfg.Domain
+		}
+		if !setFlags["relay-hostname"] {
+			*relayHostname = envCfg.RelayHostname
+		}
+		if !setFlags["relay-ip"] {
+			*relayIP = envCfg.RelayIP
+		}
+		if !setFlags["dkim-key-dir"] {
+			*dkimKeyDir = envCfg.DKIMKeyDir
+		}
+		if !setFlags["dkim-selector-prefix"] {
+			*dkimSelectorPrefix = envCfg.DKIMSelectorPrefix
+		}
+		if !setFlags["dkim-key-bits"] {
+			*dkimKeyBits = envCfg.DKIMKeyBits
+		}
+		if !setFlags["dmarc-policy"] {
+			*dmarcPolicy = envCfg.DMARCPolicy
+		}
+		if !setFlags["dmarc-rua"] {
+			*dmarcRua = envCfg.DMARCRua
+		}
+		if !setFlags["dmarc-ruf"] {
+			*dmarcRuf = envCfg.DMARCRuf
+		}
+		if !setFlags["records-file"] {
+			*recordsFile = envCfg.RecordsFile
+		}
+		if !setFlags["json"] && envCfg.OutputFormat == "json" {
+			*jsonOutput = true
+		}
+		return envCfg
+	}
+
 	if *domain == "" {
 		*domain = os.Getenv("DARKPIPE_DOMAIN")
 	}
@@ -93,7 +139,7 @@ func loadEnvDefaults() {
 	if *relayIP == "" {
 		*relayIP = os.Getenv("RELAY_IP")
 	}
-	if *dkimKeyDir == "/etc/darkpipe/dkim" {
+	if !setFlags["dkim-key-dir"] {
 		if dir := os.Getenv("DKIM_KEY_DIR"); dir != "" {
 			*dkimKeyDir = dir
 		}
@@ -103,6 +149,18 @@ func loadEnvDefaults() {
 	}
 	if *dmarcRuf == "" {
 		*dmarcRuf = os.Getenv("DMARC_RUF")
+	}
+	return &config.DNSConfig{
+		Domain:             *domain,
+		RelayHostname:      *relayHostname,
+		RelayIP:            *relayIP,
+		DKIMKeyBits:        *dkimKeyBits,
+		DKIMKeyDir:         *dkimKeyDir,
+		DKIMSelectorPrefix: *dkimSelectorPrefix,
+		DMARCPolicy:        *dmarcPolicy,
+		DMARCRua:           *dmarcRua,
+		DMARCRuf:           *dmarcRuf,
+		RecordsFile:        *recordsFile,
 	}
 }
 
@@ -119,12 +177,12 @@ func validateRequiredFlags() error {
 	return nil
 }
 
-func runValidateOnly(ctx context.Context) error {
+func runValidateOnly(ctx context.Context, dnsCfg *config.DNSConfig) error {
 	if err := validateRequiredFlags(); err != nil {
 		return err
 	}
 
-	m := setupmodule.New()
+	m := setupmodule.New(setupmodule.DefaultDependenciesWithConfig(dnsCfg))
 	res, err := m.Validate(ctx, setupmodule.ValidateInput{
 		Domain:             *domain,
 		RelayHostname:      *relayHostname,
@@ -179,17 +237,20 @@ func runValidateOnly(ctx context.Context) error {
 	return fmt.Errorf("validation failed")
 }
 
-func runRotateDKIM(ctx context.Context) error {
+func runRotateDKIM(ctx context.Context, dnsCfg *config.DNSConfig) error {
 	if err := validateRequiredFlags(); err != nil {
 		return err
 	}
 
-	m := setupmodule.New()
+	m := setupmodule.New(setupmodule.DefaultDependenciesWithConfig(dnsCfg))
 	rot, err := m.RotateDKIM(ctx, setupmodule.RotateInput{
 		Domain:             *domain,
 		DKIMKeyDir:         *dkimKeyDir,
 		DKIMSelectorPrefix: *dkimSelectorPrefix,
 		DKIMKeyBits:        *dkimKeyBits,
+		Force:              *forceRotate,
+		LastRotationPath:   *lastRotationFile,
+		Apply:              *apply,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to rotate DKIM key: %w", err)
@@ -218,7 +279,7 @@ func runRotateDKIM(ctx context.Context) error {
 	return nil
 }
 
-func runFullSetup(ctx context.Context) error {
+func runFullSetup(ctx context.Context, dnsCfg *config.DNSConfig) error {
 	if err := validateRequiredFlags(); err != nil {
 		return err
 	}
@@ -230,7 +291,7 @@ func runFullSetup(ctx context.Context) error {
 		fmt.Printf("Relay: %s (%s)\n\n", *relayHostname, *relayIP)
 	}
 
-	m := setupmodule.New()
+	m := setupmodule.New(setupmodule.DefaultDependenciesWithConfig(dnsCfg))
 	plan, privateKey, err := m.Plan(ctx, setupmodule.PlanInput{
 		Domain:             *domain,
 		RelayHostname:      *relayHostname,
@@ -275,7 +336,7 @@ func runFullSetup(ctx context.Context) error {
 		if !*jsonOutput {
 			fmt.Println("\nApplying DNS records via detected provider...")
 		}
-		applyRes, err = m.Apply(ctx, plan)
+		applyRes, err = m.Apply(ctx, plan, setupmodule.ApplyOptions{DryRun: !*apply})
 		if err != nil {
 			if _, ok := err.(setupmodule.ErrManualGuideRequired); ok {
 				if !*jsonOutput {
