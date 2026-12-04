@@ -5,15 +5,19 @@
 package alert
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
-	"net/http/httptest"
+	"net/smtp"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/darkpipe/darkpipe/monitoring/status/healtheval"
 )
 
 // MockChannel is a test channel that records sent alerts.
@@ -63,7 +67,8 @@ func TestAlertNotifier_Send(t *testing.T) {
 
 func TestAlertNotifier_RateLimiting(t *testing.T) {
 	ch := &MockChannel{name: "test"}
-	limiter := NewRateLimiter(100 * time.Millisecond)
+	current := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	limiter := NewRateLimiterWithClock(100*time.Millisecond, func() time.Time { return current })
 	notifier := NewAlertNotifier([]AlertChannel{ch}, limiter)
 
 	alert := Alert{
@@ -71,7 +76,7 @@ func TestAlertNotifier_RateLimiting(t *testing.T) {
 		Severity:  SeverityWarn,
 		Title:     "Test Alert",
 		Message:   "Rate limit test",
-		Timestamp: time.Now(),
+		Timestamp: current,
 	}
 
 	// First send should succeed
@@ -92,8 +97,8 @@ func TestAlertNotifier_RateLimiting(t *testing.T) {
 		t.Errorf("Expected 1 alert after rate-limited send, got %d", len(ch.alerts))
 	}
 
-	// Wait for dedup window to expire
-	time.Sleep(150 * time.Millisecond)
+	// Advance clock past dedup window
+	current = current.Add(150 * time.Millisecond)
 
 	// Third send should succeed
 	err = notifier.Send(context.Background(), alert)
@@ -106,48 +111,120 @@ func TestAlertNotifier_RateLimiting(t *testing.T) {
 }
 
 func TestEmailChannel_Format(t *testing.T) {
-	// Skip if sendmail is not available
-	// This test would require mocking exec.Command, which is complex
-	// In practice, we rely on integration tests for email functionality
-	t.Skip("Email channel requires sendmail and is tested in integration")
+	var capturedAddr, capturedFrom string
+	var capturedTo []string
+	var capturedMsg string
+
+	ch := NewEmailChannel(EmailConfig{
+		SMTPAddr: "smtp.example.com:587",
+		From:     "alerts@example.com",
+		To:       "admin@example.com",
+		SendMail: func(addr string, a smtp.Auth, from string, to []string, msg []byte) error {
+			capturedAddr = addr
+			capturedFrom = from
+			capturedTo = to
+			capturedMsg = string(msg)
+			return nil
+		},
+	})
+
+	alert := Alert{
+		Type:      AlertCertExpiry,
+		Severity:  SeverityCritical,
+		Title:     "Certificate Expiring Soon",
+		Message:   "certificate expiry in critical window",
+		Timestamp: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
+		Details: map[string]string{
+			"rule_id":  "cert.expiry.critical",
+			"severity": "unhealthy",
+		},
+	}
+
+	if err := ch.Send(context.Background(), alert); err != nil {
+		t.Fatalf("Send failed: %v", err)
+	}
+
+	if capturedAddr != "smtp.example.com:587" {
+		t.Errorf("addr = %q, want smtp.example.com:587", capturedAddr)
+	}
+	if capturedFrom != "alerts@example.com" {
+		t.Errorf("from = %q, want alerts@example.com", capturedFrom)
+	}
+	if len(capturedTo) != 1 || capturedTo[0] != "admin@example.com" {
+		t.Errorf("to = %v, want [admin@example.com]", capturedTo)
+	}
+	for _, want := range []string{
+		"From: alerts@example.com\r\n",
+		"To: admin@example.com\r\n",
+		"Subject: [DarkPipe critical] Certificate Expiring Soon\r\n",
+		"certificate expiry in critical window",
+		"  rule_id: cert.expiry.critical\n",
+	} {
+		if !strings.Contains(capturedMsg, want) {
+			t.Errorf("message missing %q:\n%s", want, capturedMsg)
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
 func TestWebhookChannel_Send(t *testing.T) {
-	// Create test HTTP server
+	var receivedMethod, receivedContentType, receivedAlertHeader string
 	var receivedAlert Alert
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Verify method
-		if r.Method != "POST" {
-			t.Errorf("Expected POST, got %s", r.Method)
-		}
 
-		// Verify headers
-		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
-			t.Errorf("Expected Content-Type: application/json, got %s", ct)
-		}
-		if alertHeader := r.Header.Get("X-DarkPipe-Alert"); alertHeader != string(AlertCertExpiry) {
-			t.Errorf("Expected X-DarkPipe-Alert: %s, got %s", AlertCertExpiry, alertHeader)
-		}
-
-		// Parse body
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		receivedMethod = r.Method
+		receivedContentType = r.Header.Get("Content-Type")
+		receivedAlertHeader = r.Header.Get("X-DarkPipe-Alert")
 		if err := json.NewDecoder(r.Body).Decode(&receivedAlert); err != nil {
-			t.Errorf("Failed to decode alert: %v", err)
+			t.Fatalf("Failed to decode alert: %v", err)
 		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(bytes.NewReader(nil)),
+		}, nil
+	})
 
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	// Create webhook channel
-	webhook := NewWebhookChannel(server.URL)
-
-	// Note: This test uses curl via exec.Command, which may not work in all test environments
-	// For now, we'll skip the actual send and just verify the channel creation
-	if webhook.url != server.URL {
-		t.Errorf("Expected webhook URL %s, got %s", server.URL, webhook.url)
+	webhook := NewWebhookChannel("https://hooks.example.com/alert", WithRoundTripper(rt))
+	sent := Alert{
+		Type:      AlertCertExpiry,
+		Severity:  SeverityCritical,
+		Title:     "Certificate Expiring Soon",
+		Message:   "certificate expiry in critical window",
+		Timestamp: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 	}
 
-	t.Log("Webhook channel created successfully (send test requires curl)")
+	if err := webhook.Send(context.Background(), sent); err != nil {
+		t.Fatalf("Webhook Send failed: %v", err)
+	}
+	if receivedMethod != http.MethodPost {
+		t.Errorf("method = %q, want POST", receivedMethod)
+	}
+	if receivedContentType != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", receivedContentType)
+	}
+	if receivedAlertHeader != string(AlertCertExpiry) {
+		t.Errorf("X-DarkPipe-Alert = %q, want %q", receivedAlertHeader, AlertCertExpiry)
+	}
+	if receivedAlert.Title != sent.Title || receivedAlert.Severity != sent.Severity {
+		t.Errorf("decoded alert mismatch: got %+v, want %+v", receivedAlert, sent)
+	}
+
+	// Non-2xx response should return an error.
+	errRT := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Body:       io.NopCloser(bytes.NewReader(nil)),
+		}, nil
+	})
+	failingWebhook := NewWebhookChannel("https://hooks.example.com/alert", WithRoundTripper(errRT))
+	if err := failingWebhook.Send(context.Background(), sent); err == nil {
+		t.Fatal("expected error on 500 status")
+	}
 }
 
 func TestCLIFileChannel_Send(t *testing.T) {
@@ -203,99 +280,42 @@ func TestCLIFileChannel_Send(t *testing.T) {
 	}
 }
 
-func TestTriggerEvaluations(t *testing.T) {
-	config := DefaultTriggerConfig()
+func TestAlertNotifier_DispatchEvaluation(t *testing.T) {
+	ch := &MockChannel{name: "capture"}
+	notifier := NewAlertNotifier([]AlertChannel{ch}, NewRateLimiter(time.Hour))
 
-	t.Run("CertExpiry", func(t *testing.T) {
-		// Should return critical at 7 days
-		alert := EvaluateCertExpiry(7, config)
-		if alert == nil || alert.Severity != SeverityCritical {
-			t.Error("Expected critical alert at 7 days")
-		}
+	eval := healtheval.Evaluation{
+		Status: "unhealthy",
+		Triggered: []healtheval.TriggeredRule{
+			{ID: "cert.expiry.critical", Severity: "unhealthy", Reason: "certificate expiry in critical window"},
+			{ID: "queue.depth.warn", Severity: "degraded", Reason: "queue depth above warning threshold"},
+			{ID: "delivery.bounce.critical", Severity: "unhealthy", Reason: "bounce rate above critical threshold"},
+			{ID: "tunnel.down", Severity: "unhealthy", Reason: "WireGuard/mTLS tunnel is not responding"},
+			{ID: "health.check.warn", Severity: "degraded", Reason: "one or more health checks not ok"},
+		},
+	}
 
-		// Should return warning at 14 days
-		alert = EvaluateCertExpiry(14, config)
-		if alert == nil || alert.Severity != SeverityWarn {
-			t.Error("Expected warning alert at 14 days")
-		}
+	if err := notifier.DispatchEvaluation(context.Background(), eval); err != nil {
+		t.Fatalf("DispatchEvaluation failed: %v", err)
+	}
 
-		// Should return critical at 5 days (< 7)
-		alert = EvaluateCertExpiry(5, config)
-		if alert == nil || alert.Severity != SeverityCritical {
-			t.Error("Expected critical alert at 5 days")
-		}
+	if len(ch.alerts) != 4 {
+		t.Fatalf("expected 4 dispatched alerts, got %d: %+v", len(ch.alerts), ch.alerts)
+	}
 
-		// Should return nil at 15 days
-		alert = EvaluateCertExpiry(15, config)
-		if alert != nil {
-			t.Error("Expected no alert at 15 days")
+	want := []struct {
+		alertType AlertType
+		severity  Severity
+	}{
+		{AlertCertExpiry, SeverityCritical},
+		{AlertQueueBackup, SeverityWarn},
+		{AlertDeliveryFailure, SeverityCritical},
+		{AlertTunnelDown, SeverityCritical},
+	}
+	for i, w := range want {
+		if ch.alerts[i].Type != w.alertType || ch.alerts[i].Severity != w.severity {
+			t.Errorf("alert[%d] = (%s, %s), want (%s, %s)",
+				i, ch.alerts[i].Type, ch.alerts[i].Severity, w.alertType, w.severity)
 		}
-	})
-
-	t.Run("QueueHealth", func(t *testing.T) {
-		// Stuck messages are critical
-		alert := EvaluateQueueHealth(10, 5, config)
-		if alert == nil || alert.Severity != SeverityCritical {
-			t.Error("Expected critical alert for stuck messages")
-		}
-
-		// High depth is critical
-		alert = EvaluateQueueHealth(250, 0, config)
-		if alert == nil || alert.Severity != SeverityCritical {
-			t.Error("Expected critical alert for high queue depth")
-		}
-
-		// Medium depth is warning
-		alert = EvaluateQueueHealth(75, 0, config)
-		if alert == nil || alert.Severity != SeverityWarn {
-			t.Error("Expected warning alert for elevated queue depth")
-		}
-
-		// Low depth is ok
-		alert = EvaluateQueueHealth(10, 0, config)
-		if alert != nil {
-			t.Error("Expected no alert for low queue depth")
-		}
-	})
-
-	t.Run("DeliveryHealth", func(t *testing.T) {
-		// High bounce rate is critical
-		alert := EvaluateDeliveryHealth(0.75, config)
-		if alert == nil || alert.Severity != SeverityCritical {
-			t.Error("Expected critical alert for high bounce rate")
-		}
-
-		// Low bounce rate is ok
-		alert = EvaluateDeliveryHealth(0.25, config)
-		if alert != nil {
-			t.Error("Expected no alert for low bounce rate")
-		}
-
-		// Boundary test
-		alert = EvaluateDeliveryHealth(0.51, config)
-		if alert == nil {
-			t.Error("Expected alert at 51% bounce rate (threshold 50%)")
-		}
-	})
-
-	t.Run("TunnelHealth", func(t *testing.T) {
-		// Tunnel down is critical
-		alert := EvaluateTunnelHealth(false, config)
-		if alert == nil || alert.Severity != SeverityCritical {
-			t.Error("Expected critical alert for tunnel down")
-		}
-
-		// Tunnel up is ok
-		alert = EvaluateTunnelHealth(true, config)
-		if alert != nil {
-			t.Error("Expected no alert for healthy tunnel")
-		}
-
-		// Disabled check returns nil
-		config.TunnelDownEnabled = false
-		alert = EvaluateTunnelHealth(false, config)
-		if alert != nil {
-			t.Error("Expected no alert when tunnel monitoring disabled")
-		}
-	})
+	}
 }

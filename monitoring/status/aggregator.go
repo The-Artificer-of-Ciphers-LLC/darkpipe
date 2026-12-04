@@ -27,6 +27,18 @@ type SystemStatus struct {
 	TriggeredRules []healtheval.TriggeredRule `json:"triggered_rules,omitempty"`
 }
 
+// Evaluation returns the health evaluation derived from this status snapshot.
+func (s *SystemStatus) Evaluation() healtheval.Evaluation {
+	if s == nil {
+		return healtheval.Evaluation{}
+	}
+	return healtheval.Evaluation{
+		Status:    s.OverallStatus,
+		Reasons:   s.OverallReasons,
+		Triggered: s.TriggeredRules,
+	}
+}
+
 // HealthSummary contains health check status
 type HealthSummary struct {
 	Status string                 `json:"status"` // "up", "down"

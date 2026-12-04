@@ -36,6 +36,8 @@ func TestLoadProfileRuntimeConfig(t *testing.T) {
 	t.Setenv("MONITOR_HEALTHCHECK_URL", "https://hc.example.com/ping")
 	t.Setenv("MONITOR_LOG_PATH", "/logs/mail.log")
 	t.Setenv("MONITOR_ALERT_EMAIL", "alerts@example.com")
+	t.Setenv("MONITOR_ALERT_FROM", "noreply@example.com")
+	t.Setenv("MONITOR_SMTP_ADDR", "smtp.example.com:587")
 	t.Setenv("MONITOR_WEBHOOK_URL", "https://hooks.example.com/alert")
 	t.Setenv("MONITOR_CLI_ALERT_PATH", "/tmp/cli-alerts.json")
 	t.Setenv("WG_DEVICE_NAME", "wg0")
@@ -72,6 +74,12 @@ func TestLoadProfileRuntimeConfig(t *testing.T) {
 	}
 	if cfg.MonitorAlertEmail != "alerts@example.com" {
 		t.Fatalf("MonitorAlertEmail = %q, want alerts@example.com", cfg.MonitorAlertEmail)
+	}
+	if cfg.MonitorAlertFrom != "noreply@example.com" {
+		t.Fatalf("MonitorAlertFrom = %q, want noreply@example.com", cfg.MonitorAlertFrom)
+	}
+	if cfg.MonitorSMTPAddr != "smtp.example.com:587" {
+		t.Fatalf("MonitorSMTPAddr = %q, want smtp.example.com:587", cfg.MonitorSMTPAddr)
 	}
 	if cfg.MonitorWebhookURL != "https://hooks.example.com/alert" {
 		t.Fatalf("MonitorWebhookURL = %q, want https://hooks.example.com/alert", cfg.MonitorWebhookURL)
@@ -286,6 +294,9 @@ func TestAlertWiringAndTunnelCheck(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "delivery_failure") {
 		t.Fatalf("expected delivery_failure alert in %s, got %q", alertPath, string(data))
+	}
+	if !strings.Contains(string(data), "tunnel_down") {
+		t.Fatalf("expected tunnel_down alert in %s, got %q", alertPath, string(data))
 	}
 }
 

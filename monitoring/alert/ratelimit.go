@@ -16,18 +16,28 @@ type RateLimiter struct {
 	lastSent     map[string]time.Time // alertType -> last sent timestamp
 	dedupWindow  time.Duration        // Suppression window
 	suppressions map[string]int       // alertType -> suppression count
+	now          func() time.Time     // Clock function (default: time.Now)
 }
 
 // NewRateLimiter creates a new rate limiter with the specified deduplication window.
 // Default: 1 hour per user decision.
 func NewRateLimiter(dedupWindow time.Duration) *RateLimiter {
+	return NewRateLimiterWithClock(dedupWindow, time.Now)
+}
+
+// NewRateLimiterWithClock creates a new rate limiter with a custom clock function.
+func NewRateLimiterWithClock(dedupWindow time.Duration, now func() time.Time) *RateLimiter {
 	if dedupWindow == 0 {
 		dedupWindow = 1 * time.Hour
+	}
+	if now == nil {
+		now = time.Now
 	}
 	return &RateLimiter{
 		lastSent:     make(map[string]time.Time),
 		dedupWindow:  dedupWindow,
 		suppressions: make(map[string]int),
+		now:          now,
 	}
 }
 
@@ -38,7 +48,7 @@ func (r *RateLimiter) ShouldSend(alertType string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	now := time.Now()
+	now := r.now()
 
 	// Check if we've sent this alert type recently
 	if lastTime, exists := r.lastSent[alertType]; exists {

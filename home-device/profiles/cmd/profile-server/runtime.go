@@ -38,6 +38,8 @@ type profileRuntimeConfig struct {
 	MonitorHealthcheckURL string
 	MonitorLogPath        string
 	MonitorAlertEmail     string
+	MonitorAlertFrom      string
+	MonitorSMTPAddr       string
 	MonitorWebhookURL     string
 	MonitorCLIAlertPath   string
 	MonitorTunnel         bool
@@ -49,7 +51,6 @@ type profileRuntime struct {
 	aggregator      *status.StatusAggregator
 	deliveryTracker *delivery.DeliveryTracker
 	notifier        *alert.AlertNotifier
-	triggerConfig   alert.TriggerConfig
 	alertInterval   time.Duration
 
 	mu     sync.Mutex
@@ -106,6 +107,8 @@ func loadProfileRuntimeConfig() profileRuntimeConfig {
 		MonitorHealthcheckURL: os.Getenv("MONITOR_HEALTHCHECK_URL"),
 		MonitorLogPath:        getEnv("MONITOR_LOG_PATH", "/var/log/mail.log"),
 		MonitorAlertEmail:     os.Getenv("MONITOR_ALERT_EMAIL"),
+		MonitorAlertFrom:      getEnv("MONITOR_ALERT_FROM", "darkpipe@localhost"),
+		MonitorSMTPAddr:       getEnv("MONITOR_SMTP_ADDR", "localhost:25"),
 		MonitorWebhookURL:     os.Getenv("MONITOR_WEBHOOK_URL"),
 		MonitorCLIAlertPath:   getEnv("MONITOR_CLI_ALERT_PATH", "/data/monitoring/cli-alerts.json"),
 		MonitorTunnel:         isTunnelConfigured(),
@@ -167,7 +170,6 @@ func newProfileRuntime(cfg profileRuntimeConfig) (*profileRuntime, error) {
 		aggregator:      aggregator,
 		deliveryTracker: deliveryTracker,
 		notifier:        notifier,
-		triggerConfig:   alert.DefaultTriggerConfig(),
 		alertInterval:   5 * time.Minute,
 	}, nil
 }
@@ -310,7 +312,19 @@ func (r *profileRuntime) Close() error {
 func newAlertNotifier(cfg profileRuntimeConfig) *alert.AlertNotifier {
 	var channels []alert.AlertChannel
 	if cfg.MonitorAlertEmail != "" {
-		channels = append(channels, alert.NewEmailChannel(cfg.MonitorAlertEmail))
+		smtpAddr := cfg.MonitorSMTPAddr
+		if smtpAddr == "" {
+			smtpAddr = "localhost:25"
+		}
+		from := cfg.MonitorAlertFrom
+		if from == "" {
+			from = "darkpipe@localhost"
+		}
+		channels = append(channels, alert.NewEmailChannel(alert.EmailConfig{
+			SMTPAddr: smtpAddr,
+			From:     from,
+			To:       cfg.MonitorAlertEmail,
+		}))
 	}
 	if cfg.MonitorWebhookURL != "" {
 		channels = append(channels, alert.NewWebhookChannel(cfg.MonitorWebhookURL))
@@ -350,29 +364,8 @@ func (r *profileRuntime) evaluateAndSendAlerts(ctx context.Context) {
 		return
 	}
 
-	var alerts []*alert.Alert
-	if len(sysStatus.Certificates.Certificates) > 0 {
-		alerts = append(alerts, alert.EvaluateCertExpiry(sysStatus.Certificates.DaysUntilExpiry, r.triggerConfig))
-	}
-	alerts = append(alerts, alert.EvaluateQueueHealth(sysStatus.Queue.Depth, sysStatus.Queue.Stuck, r.triggerConfig))
-	if sysStatus.Delivery.Total > 0 {
-		bounceRate := float64(sysStatus.Delivery.Bounced) / float64(sysStatus.Delivery.Total)
-		alerts = append(alerts, alert.EvaluateDeliveryHealth(bounceRate, r.triggerConfig))
-	}
-	for _, check := range sysStatus.Health.Checks {
-		if check.Name == "tunnel" {
-			alerts = append(alerts, alert.EvaluateTunnelHealth(check.Status == "ok", r.triggerConfig))
-			break
-		}
-	}
-
-	for _, a := range alerts {
-		if a == nil {
-			continue
-		}
-		if err := r.notifier.Send(ctx, *a); err != nil {
-			log.Printf("WARNING: Failed to send %s alert: %v", a.Type, err)
-		}
+	if err := r.notifier.DispatchEvaluation(ctx, sysStatus.Evaluation()); err != nil {
+		log.Printf("WARNING: Failed to dispatch alerts: %v", err)
 	}
 }
 

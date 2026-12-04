@@ -212,9 +212,9 @@ func DisplayStatus(status *SystemStatus) {
 	for _, cert := range status.Certificates.Certificates {
 		daysLeft := cert.DaysLeft
 		certStatus := green("OK")
-		if daysLeft <= 7 {
+		if cert.ShouldCritical {
 			certStatus = red("CRITICAL")
-		} else if daysLeft <= 14 {
+		} else if cert.ShouldWarn {
 			certStatus = yellow("WARNING")
 		}
 

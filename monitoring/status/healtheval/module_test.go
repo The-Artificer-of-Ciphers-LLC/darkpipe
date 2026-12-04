@@ -64,3 +64,46 @@ func TestEvaluateNoCertsZeroDays(t *testing.T) {
 		t.Fatalf("want healthy when HasCerts=false, got %s", res.Status)
 	}
 }
+
+func TestEvaluateTunnelFailureAttributed(t *testing.T) {
+	m := New(Policy{})
+	res := m.Evaluate(Snapshot{
+		HealthStatus: "up",
+		Checks: []Check{
+			{Name: "imap", Status: "ok"},
+			{Name: "tunnel", Status: "error", Message: "handshake stale"},
+		},
+	})
+	if res.Status != "unhealthy" {
+		t.Fatalf("want unhealthy when tunnel check fails, got %s", res.Status)
+	}
+	foundTunnel := false
+	for _, r := range res.Triggered {
+		if r.ID == "tunnel.down" && r.Severity == "unhealthy" {
+			foundTunnel = true
+		}
+	}
+	if !foundTunnel {
+		t.Fatalf("expected tunnel.down rule, got %+v", res.Triggered)
+	}
+}
+
+func TestEvaluateCriticalDoesNotDuplicateWarn(t *testing.T) {
+	m := New(Policy{})
+	res := m.Evaluate(Snapshot{
+		HealthStatus:        "up",
+		QueueDepth:          250,
+		HasCerts:            true,
+		DaysUntilCertExpiry: 5,
+	})
+	ids := make(map[string]bool)
+	for _, r := range res.Triggered {
+		ids[r.ID] = true
+	}
+	if !ids["queue.depth.critical"] || ids["queue.depth.warn"] {
+		t.Fatalf("expected only queue.depth.critical, got %+v", res.Triggered)
+	}
+	if !ids["cert.expiry.critical"] || ids["cert.expiry.warn"] {
+		t.Fatalf("expected only cert.expiry.critical, got %+v", res.Triggered)
+	}
+}
