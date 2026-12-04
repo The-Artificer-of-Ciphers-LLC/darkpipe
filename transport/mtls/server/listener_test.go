@@ -245,7 +245,7 @@ func TestServer_Serve(t *testing.T) {
 
 func isPQC(curve tls.CurveID) bool {
 	switch curve {
-	case tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768:
+	case tls.MLKEM1024, tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768:
 		return true
 	default:
 		return false
@@ -406,6 +406,79 @@ func TestServer_RejectsClassicalOnlyTLS13Client(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for server handshake error")
+	}
+}
+
+func TestServer_CNSA20_MLKEM1024_MLDSA87(t *testing.T) {
+	dir := t.TempDir()
+	certs := testutil.GenerateMLDSACertFiles(t, dir)
+
+	srv, err := NewServer("127.0.0.1:0", certs.CACert, certs.ServerCert, certs.ServerKey)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	ln, err := srv.Listen()
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer ln.Close()
+
+	type serverState struct {
+		state tls.ConnectionState
+		err   error
+	}
+	srvCh := make(chan serverState, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			srvCh <- serverState{err: err}
+			return
+		}
+		defer conn.Close()
+		tc := conn.(*tls.Conn)
+		if err := tc.Handshake(); err != nil {
+			srvCh <- serverState{err: err}
+			return
+		}
+		srvCh <- serverState{state: tc.ConnectionState()}
+	}()
+
+	clientTLS := clientTLSConfig(t, certs)
+	clientTLS.CurvePreferences = []tls.CurveID{tls.MLKEM1024}
+	conn, err := tls.Dial("tcp", ln.Addr().String(), clientTLS)
+	if err != nil {
+		t.Fatalf("client dial: %v", err)
+	}
+	defer conn.Close()
+
+	clientState := conn.ConnectionState()
+	if clientState.Version != tls.VersionTLS13 {
+		t.Fatalf("client negotiated version = 0x%04x, want TLS 1.3 (0x%04x)", clientState.Version, tls.VersionTLS13)
+	}
+	if clientState.CurveID != tls.MLKEM1024 {
+		t.Fatalf("client negotiated curve = %v, want %v", clientState.CurveID, tls.MLKEM1024)
+	}
+	if len(clientState.PeerCertificates) == 0 || clientState.PeerCertificates[0].SignatureAlgorithm != x509.MLDSA87 {
+		t.Fatalf("client peer cert sig alg = %v, want %v", clientState.PeerCertificates[0].SignatureAlgorithm, x509.MLDSA87)
+	}
+
+	select {
+	case res := <-srvCh:
+		if res.err != nil {
+			t.Fatalf("server handshake: %v", res.err)
+		}
+		if res.state.Version != tls.VersionTLS13 {
+			t.Fatalf("server negotiated version = 0x%04x, want TLS 1.3 (0x%04x)", res.state.Version, tls.VersionTLS13)
+		}
+		if res.state.CurveID != tls.MLKEM1024 {
+			t.Fatalf("server negotiated curve = %v, want %v", res.state.CurveID, tls.MLKEM1024)
+		}
+		if len(res.state.PeerCertificates) == 0 || res.state.PeerCertificates[0].SignatureAlgorithm != x509.MLDSA87 {
+			t.Fatalf("server peer cert sig alg = %v, want %v", res.state.PeerCertificates[0].SignatureAlgorithm, x509.MLDSA87)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for server handshake")
 	}
 }
 

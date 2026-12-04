@@ -184,6 +184,8 @@ func checkMTLS(config interface{}, now time.Time) HealthStatus {
 		serverCert := state.PeerCertificates[0]
 		status.Details["server_cert_cn"] = serverCert.Subject.CommonName
 		status.Details["server_cert_expiry"] = serverCert.NotAfter.Format(time.RFC3339)
+		status.Details["server_cert_sig_alg"] = serverCert.SignatureAlgorithm.String()
+		status.Details["post_quantum_auth"] = fmt.Sprintf("%t", isPostQuantumSignatureAlgorithm(serverCert.SignatureAlgorithm))
 	}
 	status.Details["tls_version"] = tlsVersionString(state.Version)
 	status.Details["tls_curve"] = state.CurveID.String()
@@ -226,6 +228,7 @@ func buildTLSConfig(cfg *MTLSConfig) (*tls.Config, error) {
 		// Strictly enforce TLS 1.3 + NIST FIPS 203 ML-KEM hybrid key exchange;
 		// disallow TLS 1.2 and classical-only key exchange downgrades.
 		CurvePreferences: []tls.CurveID{
+			tls.MLKEM1024,
 			tls.SecP384r1MLKEM1024,
 			tls.X25519MLKEM768,
 			tls.SecP256r1MLKEM768,
@@ -260,7 +263,16 @@ func buildTLSConfig(cfg *MTLSConfig) (*tls.Config, error) {
 
 func isPostQuantumCurve(curve tls.CurveID) bool {
 	switch curve {
-	case tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768:
+	case tls.MLKEM1024, tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768:
+		return true
+	default:
+		return false
+	}
+}
+
+func isPostQuantumSignatureAlgorithm(alg x509.SignatureAlgorithm) bool {
+	switch alg {
+	case x509.MLDSA44, x509.MLDSA65, x509.MLDSA87:
 		return true
 	default:
 		return false

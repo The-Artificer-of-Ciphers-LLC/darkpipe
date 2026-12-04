@@ -63,6 +63,7 @@ func NewServer(listenAddr, caCertPath, serverCertPath, serverKeyPath string) (*S
 		// Strictly enforce TLS 1.3 + NIST FIPS 203 ML-KEM hybrid key exchange;
 		// disallow TLS 1.2 and classical-only key exchange downgrades.
 		CurvePreferences: []tls.CurveID{
+			tls.MLKEM1024,
 			tls.SecP384r1MLKEM1024,
 			tls.X25519MLKEM768,
 			tls.SecP256r1MLKEM768,
