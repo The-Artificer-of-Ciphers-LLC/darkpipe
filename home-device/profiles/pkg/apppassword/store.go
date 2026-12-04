@@ -1,10 +1,10 @@
-// Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
-
+// Copyright (C) 2026 The Artificer of Ciphers, LLC
 
 package apppassword
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,16 +38,50 @@ type Store interface {
 	Verify(email, plainPassword string) (bool, error)
 }
 
+// Config configures an app password Store backend.
+type Config struct {
+	Backend   string
+	StorePath string
+	Stalwart  StalwartConfig
+}
+
+// Open constructs a Store for the configured backend.
+func Open(cfg Config) (Store, error) {
+	switch cfg.Backend {
+	case "dovecot", "postfix-dovecot":
+		return newFileStore(cfg.StorePath, "dovecot-app-passwords", "{BLF-CRYPT}"), nil
+	case "maddy":
+		return newFileStore(cfg.StorePath, "maddy-app-passwords", "{BCRYPT}"), nil
+	case "stalwart":
+		return NewStalwartStoreWithConfig(cfg.Stalwart), nil
+	default:
+		return nil, fmt.Errorf("unknown app password backend: %s (supported: stalwart, dovecot, maddy, postfix-dovecot)", cfg.Backend)
+	}
+}
+
 // writePasswdFile atomically writes an auth password file in `email:{SCHEME}hash` format.
 func writePasswdFile(path, scheme string, passwords []AppPassword) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("mkdir: %w", err)
-	}
-
 	var b strings.Builder
 	for _, pw := range passwords {
 		fmt.Fprintf(&b, "%s:%s%s\n", pw.Email, scheme, pw.HashedPassword)
+	}
+	return writeFileAtomic(path, []byte(b.String()), 0644)
+}
+
+// writeJSONFile atomically writes a JSON-encoded value to path with mode 0600.
+func writeJSONFile(path string, v any) error {
+	payload, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode json: %w", err)
+	}
+	payload = append(payload, '\n')
+	return writeFileAtomic(path, payload, 0600)
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("mkdir: %w", err)
 	}
 
 	tmp, err := os.CreateTemp(dir, ".app-passwords-*")
@@ -62,11 +96,11 @@ func writePasswdFile(path, scheme string, passwords []AppPassword) error {
 		}
 	}()
 
-	if _, err := tmp.WriteString(b.String()); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("write temp file: %w", err)
 	}
-	if err := tmp.Chmod(0644); err != nil {
+	if err := tmp.Chmod(perm); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("chmod temp file: %w", err)
 	}

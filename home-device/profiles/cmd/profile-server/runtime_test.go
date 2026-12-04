@@ -85,31 +85,67 @@ func TestLoadProfileRuntimeConfig(t *testing.T) {
 }
 
 func TestNewAppPasswordStore(t *testing.T) {
-	storePath := filepath.Join(t.TempDir(), "app-passwords.json")
 	tests := []struct {
 		name           string
 		mailServerType string
-		wantType       string
+		passwdFile     string
+		wantHashPrefix string
 	}{
-		{name: "stalwart", mailServerType: "stalwart", wantType: "*apppassword.StalwartStore"},
-		{name: "dovecot", mailServerType: "dovecot", wantType: "*apppassword.DovecotStore"},
-		{name: "maddy", mailServerType: "maddy", wantType: "*apppassword.MaddyStore"},
-		{name: "postfix dovecot", mailServerType: "postfix-dovecot", wantType: "*apppassword.DovecotStore"},
+		{name: "stalwart", mailServerType: "stalwart"},
+		{name: "dovecot", mailServerType: "dovecot", passwdFile: "dovecot-app-passwords", wantHashPrefix: "{BLF-CRYPT}"},
+		{name: "maddy", mailServerType: "maddy", passwdFile: "maddy-app-passwords", wantHashPrefix: "{BCRYPT}"},
+		{name: "postfix dovecot", mailServerType: "postfix-dovecot", passwdFile: "dovecot-app-passwords", wantHashPrefix: "{BLF-CRYPT}"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			storePath := filepath.Join(dir, "app-passwords.json")
 			store, label, err := newAppPasswordStore(tt.mailServerType, storePath)
 			if err != nil {
 				t.Fatalf("newAppPasswordStore failed: %v", err)
 			}
-			if gotType := reflect.TypeOf(store).String(); gotType != tt.wantType {
-				t.Fatalf("store type = %s, want %s", gotType, tt.wantType)
+			if store == nil {
+				t.Fatal("store should not be nil")
 			}
 			if label == "" {
 				t.Fatal("label should not be empty")
 			}
-			assertStorePath(t, store, storePath)
+
+			if tt.passwdFile == "" {
+				// Stalwart store without env credentials should fail with credential error on Create.
+				if _, err := store.Create("alice@example.com", "iPhone", "AAAA-BBBB-CCCC-DDDD"); err == nil {
+					t.Fatal("expected error when Stalwart credentials are not configured")
+				}
+				return
+			}
+
+			plain, err := apppassword.GenerateAppPassword()
+			if err != nil {
+				t.Fatalf("GenerateAppPassword failed: %v", err)
+			}
+			created, err := store.Create("alice@example.com", "iPhone", plain)
+			if err != nil {
+				t.Fatalf("Create failed: %v", err)
+			}
+			if _, err := os.Stat(storePath); err != nil {
+				t.Fatalf("expected JSON store at %s: %v", storePath, err)
+			}
+			passwdData, err := os.ReadFile(filepath.Join(dir, tt.passwdFile))
+			if err != nil {
+				t.Fatalf("expected passwd file %s: %v", tt.passwdFile, err)
+			}
+			if !strings.Contains(string(passwdData), "alice@example.com:"+tt.wantHashPrefix+created.HashedPassword+"\n") {
+				t.Fatalf("passwd file missing expected entry with prefix %s: %q", tt.wantHashPrefix, string(passwdData))
+			}
+
+			ok, err := store.Verify("alice@example.com", plain)
+			if err != nil || !ok {
+				t.Fatalf("Verify = (%v, %v), want (true, nil)", ok, err)
+			}
+			if err := store.Revoke(created.ID); err != nil {
+				t.Fatalf("Revoke failed: %v", err)
+			}
 		})
 	}
 }
@@ -175,20 +211,6 @@ func testRuntimeConfig(t *testing.T, mailServerType string) profileRuntimeConfig
 		MailServerType:       mailServerType,
 		AppPasswordStorePath: filepath.Join(t.TempDir(), "app-passwords.json"),
 		MonitorLogPath:       filepath.Join(t.TempDir(), "mail.log"),
-	}
-}
-
-func assertStorePath(t *testing.T, store apppassword.Store, wantPath string) {
-	t.Helper()
-	switch s := store.(type) {
-	case *apppassword.DovecotStore:
-		if s.FilePath != wantPath {
-			t.Fatalf("DovecotStore.FilePath = %q, want %q", s.FilePath, wantPath)
-		}
-	case *apppassword.MaddyStore:
-		if s.FilePath != wantPath {
-			t.Fatalf("MaddyStore.FilePath = %q, want %q", s.FilePath, wantPath)
-		}
 	}
 }
 
