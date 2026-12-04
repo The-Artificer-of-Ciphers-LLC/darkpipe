@@ -2,7 +2,7 @@
 // Architecture diagram: Internet → Cloud Relay → Encrypted Tunnel → Home Device
 ---
 
-<div class="relative mx-auto max-w-4xl" role="img" aria-label="DarkPipe architecture: Internet traffic reaches the Cloud Relay on a VPS, travels through an encrypted WireGuard or mTLS tunnel, and arrives at the Home Device where your mail server, webmail, and calendar run on your hardware. Mail is never stored on the cloud relay.">
+<div class="relative mx-auto max-w-4xl" role="img" aria-label="DarkPipe architecture: Internet traffic reaches the Cloud Relay on a VPS, travels through an encrypted WireGuard or mTLS tunnel, and arrives at the Home Device where your mail server, webmail, and calendar run on your hardware. The cloud relay keeps no mailbox; it holds mail only in an encrypted queue while the home device is offline.">
   <!-- Diagram container -->
   <div class="rounded-2xl border border-slate-mid/50 bg-abyss/80 p-6 shadow-2xl backdrop-blur-sm md:p-10">
     <!-- Title -->
@@ -52,8 +52,8 @@
             <path d="M7 20h14a5 5 0 10-1-9.9A7 7 0 106 17" stroke="var(--color-pipe)" stroke-width="1.5" stroke-linecap="round" />
             <path d="M11 16l3 3 3-3" stroke="var(--color-pipe)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.6" />
           </svg>
-          <!-- "No storage" badge -->
-          <div class="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-alert/90 text-[8px] font-bold text-white" title="No mail stored">
+          <!-- "No mailbox" badge -->
+          <div class="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-alert/90 text-[8px] font-bold text-white" title="No mailbox on the relay">
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
               <path d="M1 1l8 8M9 1L1 9" stroke="white" stroke-width="1.5" stroke-linecap="round" />
             </svg>
@@ -114,7 +114,7 @@
       </div>
       <div class="rounded-lg border border-pipe/10 bg-pipe/[0.03] px-4 py-3">
         <p class="font-mono text-[10px] font-medium uppercase tracking-wider text-pipe-dim">Encrypted Transport</p>
-        <p class="mt-1 text-xs text-mist">WireGuard tunnel or mTLS · Zero-knowledge relay</p>
+        <p class="mt-1 text-xs text-mist">WireGuard tunnel or mTLS · Pass-through relay</p>
       </div>
       <div class="rounded-lg border border-slate-mid/30 bg-slate-deep/50 px-4 py-3">
         <p class="font-mono text-[10px] font-medium uppercase tracking-wider text-ghost">Home Device</p>

@@ -7,7 +7,7 @@ const categories = [
     questions: [
       {
         q: 'What is DarkPipe?',
-        a: 'DarkPipe is a complete self-hosted email infrastructure that separates internet-facing mail services (running on a VPS) from persistent mail storage (running on hardware you control at home). Mail arrives at the cloud relay, is immediately forwarded over an encrypted tunnel to your home device, and is never stored on the cloud.',
+        a: 'DarkPipe is a complete self-hosted email infrastructure that separates internet-facing mail services (running on a VPS) from persistent mail storage (running on hardware you control at home). Mail arrives at the cloud relay, is immediately forwarded over an encrypted tunnel to your home device, and is not kept on the cloud relay. The one exception is an encrypted queue that holds mail while your home device is offline.',
       },
       {
         q: 'Why not just use Gmail / Outlook / ProtonMail?',
@@ -15,7 +15,7 @@ const categories = [
       },
       {
         q: 'How is this different from Mail-in-a-Box / Mailu / docker-mailserver?',
-        a: 'Those excellent projects run everything on a single VPS — meaning all your mail is stored on hardware you don\'t physically control. <strong>DarkPipe\'s key difference:</strong> Split architecture. The cloud relay is a pass-through gateway with no persistent storage. Your mail lives only on your home device.',
+        a: 'Those excellent projects run everything on a single VPS — meaning all your mail is stored on hardware you don\'t physically control. <strong>DarkPipe\'s key difference:</strong> Split architecture. The cloud relay is a pass-through gateway with no mailbox; it holds mail only in an encrypted queue while your home device is offline. Your mailbox lives only on your home device.',
       },
       {
         q: 'Will my emails go to spam?',

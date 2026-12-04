@@ -28,7 +28,7 @@ const features = [
     items: [
       {
         title: 'Encrypted Transport',
-        description: 'Choose WireGuard (full encrypted tunnel with 256-bit PresharedKey, recommended) or strict TLS 1.3 mTLS with Go 1.27.4 post-quantum ML-KEM-1024 key exchange and ML-DSA-87 (or ECDSA P-384) authentication. The relay is zero-knowledge — it forwards, never stores.',
+        description: 'Choose WireGuard (full encrypted tunnel with 256-bit PresharedKey, recommended) or strict TLS 1.3 mTLS with Go 1.27.4 post-quantum ML-KEM-1024 key exchange and ML-DSA-87 (or ECDSA P-384) authentication. The relay forwards mail and keeps no mailbox; it holds mail only in an encrypted queue while your home device is offline. It does handle mail in transit, so see the FAQ on what a compromised VPS can and cannot do.',
       },
       {
         title: 'TLS Everywhere',
