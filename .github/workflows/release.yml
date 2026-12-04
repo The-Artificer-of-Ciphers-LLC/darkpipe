@@ -4,6 +4,17 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_call:
+    inputs:
+      release_tag:
+        description: 'Semver release tag to build and publish (e.g., v1.1.3)'
+        required: true
+        type: string
+      publish:
+        description: 'Push images and publish the GitHub Release'
+        required: false
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       dry_run:
@@ -87,7 +98,7 @@ jobs:
         run: |
           cd deploy/setup
           CGO_ENABLED=0 GOOS=${{ matrix.os }} GOARCH=${{ matrix.arch }} \
-            go build -trimpath -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
+            go build -trimpath -ldflags="-s -w -X main.version=${{ inputs.release_tag || github.ref_name }}" \
             -o darkpipe-setup-${{ matrix.os }}-${{ matrix.arch }} \
             ./cmd/darkpipe-setup/
 
@@ -122,7 +133,7 @@ jobs:
       - name: Build DNS setup tool
         run: |
           CGO_ENABLED=0 GOOS=${{ matrix.os }} GOARCH=${{ matrix.arch }} \
-            go build -trimpath -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
+            go build -trimpath -ldflags="-s -w -X main.version=${{ inputs.release_tag || github.ref_name }}" \
             -o dns-setup-${{ matrix.os }}-${{ matrix.arch }} \
             ./dns/cmd/dns-setup/
 
@@ -172,8 +183,8 @@ jobs:
     needs: [preflight]
     uses: ./.github/workflows/build-prebuilt.yml
     with:
-      push: ${{ github.event_name == 'push' }}
-      tag: ${{ github.ref_name }}
+      push: ${{ github.event_name == 'push' || (github.event_name == 'workflow_call' && inputs.publish) }}
+      tag: ${{ inputs.release_tag || github.ref_name }}
     permissions:
       packages: write
       contents: read
@@ -181,7 +192,7 @@ jobs:
   # Checkpoint 3: Verify binaries & multi-arch GHCR manifests, then stage draft release
   verify-and-stage-draft:
     needs: [build-setup-tool, build-dns-tool, build-profile-server, build-images]
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_call' && inputs.publish) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -222,7 +233,7 @@ jobs:
 
       - name: Verify all 5 GHCR multi-arch images
         run: |
-          TAG="${{ github.ref_name }}"
+          TAG="${{ inputs.release_tag || github.ref_name }}"
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           IMAGES=(
             "ghcr.io/${REPO_LOWER}/cloud-relay:${TAG}"
@@ -249,8 +260,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ github.ref_name }}"
+          TAG="${{ inputs.release_tag || github.ref_name }}"
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+
+          if ! git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Release ${TAG}"
+            git push origin "$TAG"
+          fi
 
           cat > release-body.md <<EOF
           ## DarkPipe ${TAG}
@@ -333,14 +351,14 @@ jobs:
   # Checkpoint 4: Publish release only after all checks, builds, and draft staging succeed
   publish-release:
     needs: [verify-and-stage-draft]
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_call' && inputs.publish) }}
     runs-on: ubuntu-latest
     steps:
       - name: Re-verify draft release and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ github.ref_name }}"
+          TAG="${{ inputs.release_tag || github.ref_name }}"
           gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft,assets | python3 -c "
           import sys, json
           data = json.load(sys.stdin)
