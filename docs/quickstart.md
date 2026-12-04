@@ -126,7 +126,7 @@ AllowedIPs = 10.8.0.1/32
 PersistentKeepalive = 25
 ```
 
-These match the templates in [`transport/wireguard/config`](../../transport/wireguard/config/templates.go). `PersistentKeepalive` matters for NAT traversal behind your home router.
+These match the templates in [`transport/wireguard/config`](../transport/wireguard/config/templates.go). `PersistentKeepalive` matters for NAT traversal behind your home router.
 
 ### 2.3 Install and start
 
@@ -163,7 +163,7 @@ Both directions must succeed. If not: check `sudo wg show` on both sides, confir
 
 ### mTLS alternative
 
-mTLS is a minimal-footprint alternative that needs no tunnel: the relay dials the home device over strict TLS 1.3 mutual TLS (`ML-KEM-1024` or FIPS 203 ML-KEM hybrids) using `ML-DSA-87` certificates from the internal PKI (`transport/pki/ca`) or ECDSA P-384 + SHA-384 certificates from `step-ca`. The relay side is ready (`RELAY_TRANSPORT=mtls` plus `RELAY_CA_CERT`/`RELAY_CLIENT_CERT`/`RELAY_CLIENT_KEY` — see [configuration](configuration.md#mtls-transport)), and `deploy/pki/step-ca-setup.sh` provisions the internal CA on the home device. The checked-in home device compose files assume the WireGuard tunnel, so **WireGuard is the supported path for the standard deployment**; treat mTLS as an advanced, manual integration (see [`transport/mtls`](../../transport/mtls/)).
+mTLS is a minimal-footprint alternative that needs no tunnel: the relay dials the home device over strict TLS 1.3 mutual TLS (`ML-KEM-1024` or FIPS 203 ML-KEM hybrids) using `ML-DSA-87` certificates from the internal PKI (`transport/pki/ca`) or ECDSA P-384 + SHA-384 certificates from `step-ca`. The relay side is ready (`RELAY_TRANSPORT=mtls` plus `RELAY_CA_CERT`/`RELAY_CLIENT_CERT`/`RELAY_CLIENT_KEY` — see [configuration](configuration.md#mtls-transport)), and `deploy/pki/step-ca-setup.sh` provisions the internal CA on the home device. The checked-in home device compose files assume the WireGuard tunnel, so **WireGuard is the supported path for the standard deployment**; treat mTLS as an advanced, manual integration (see [`transport/mtls`](../transport/mtls/)).
 
 For post-quantum key rotation, Rosenpass setup, and TLS verification steps, see [How to harden post-quantum security](how-to/harden-post-quantum-security.md) (and [Post-Quantum Security](post-quantum-security.md) for background).
 
