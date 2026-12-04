@@ -23,7 +23,7 @@ import (
 func generateTestCert(t *testing.T, dir string, notAfter time.Time) string {
 	t.Helper()
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}

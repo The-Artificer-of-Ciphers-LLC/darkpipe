@@ -186,6 +186,8 @@ func checkMTLS(config interface{}, now time.Time) HealthStatus {
 		status.Details["server_cert_expiry"] = serverCert.NotAfter.Format(time.RFC3339)
 	}
 	status.Details["tls_version"] = tlsVersionString(state.Version)
+	status.Details["tls_curve"] = state.CurveID.String()
+	status.Details["post_quantum"] = fmt.Sprintf("%t", isPostQuantumCurve(state.CurveID))
 	status.Details["negotiated_protocol"] = state.NegotiatedProtocol
 
 	status.Healthy = true
@@ -220,7 +222,14 @@ func checkCertExpiry(certPath string) (time.Time, error) {
 
 func buildTLSConfig(cfg *MTLSConfig) (*tls.Config, error) {
 	tlsConfig := &tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
+		// Strictly enforce TLS 1.3 + NIST FIPS 203 ML-KEM hybrid key exchange;
+		// disallow TLS 1.2 and classical-only key exchange downgrades.
+		CurvePreferences: []tls.CurveID{
+			tls.SecP384r1MLKEM1024,
+			tls.X25519MLKEM768,
+			tls.SecP256r1MLKEM768,
+		},
 	}
 
 	// Load CA cert if provided.
@@ -247,6 +256,15 @@ func buildTLSConfig(cfg *MTLSConfig) (*tls.Config, error) {
 	}
 
 	return tlsConfig, nil
+}
+
+func isPostQuantumCurve(curve tls.CurveID) bool {
+	switch curve {
+	case tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768:
+		return true
+	default:
+		return false
+	}
 }
 
 func tlsVersionString(version uint16) string {

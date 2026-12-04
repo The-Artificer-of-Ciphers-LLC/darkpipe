@@ -38,7 +38,7 @@ func GenerateCertFiles(t *testing.T, dir string) CertFiles {
 	t.Helper()
 
 	// ── CA key and self-signed root cert ──────────────────────────────
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate CA key: %v", err)
 	}
@@ -69,7 +69,7 @@ func GenerateCertFiles(t *testing.T, dir string) CertFiles {
 	caCertPath := writePEM(t, dir, "ca.crt", "CERTIFICATE", caDER)
 
 	// ── Server cert signed by CA ─────────────────────────────────────
-	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	serverKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate server key: %v", err)
 	}
@@ -96,7 +96,7 @@ func GenerateCertFiles(t *testing.T, dir string) CertFiles {
 	serverKeyPath := writeKeyPEM(t, dir, "server.key", serverKey)
 
 	// ── Client cert signed by CA ─────────────────────────────────────
-	clientKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	clientKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate client key: %v", err)
 	}

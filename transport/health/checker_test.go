@@ -133,7 +133,7 @@ func TestCheck_MTLS_HealthyConnection(t *testing.T) {
 	tlsConfig := &tls.Config{
 		Certificates: []tls.Certificate{serverCert},
 		ClientAuth:   tls.NoClientCert, // Simplified for health check test.
-		MinVersion:   tls.VersionTLS12,
+		MinVersion:   tls.VersionTLS13,
 	}
 
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", tlsConfig)
@@ -172,14 +172,21 @@ func TestCheck_MTLS_HealthyConnection(t *testing.T) {
 	if status.Details["connection_latency"] == "" {
 		t.Fatal("expected connection_latency detail")
 	}
-	if status.Details["tls_version"] == "" {
-		t.Fatal("expected tls_version detail")
+	if status.Details["tls_version"] != "TLS 1.3" {
+		t.Fatalf("expected tls_version=\"TLS 1.3\", got %q", status.Details["tls_version"])
+	}
+	if status.Details["post_quantum"] != "true" {
+		t.Fatalf("expected post_quantum=\"true\", got %q", status.Details["post_quantum"])
+	}
+	if status.Details["tls_curve"] == "" {
+		t.Fatal("expected non-empty tls_curve detail")
 	}
 	if status.Details["server_cert_cn"] != "localhost" {
 		t.Fatalf("expected server_cert_cn=localhost, got %q", status.Details["server_cert_cn"])
 	}
-	t.Logf("mTLS health check passed: latency=%s, tls=%s",
-		status.Details["connection_latency"], status.Details["tls_version"])
+	t.Logf("mTLS health check passed: latency=%s, tls=%s, curve=%s, pq=%s",
+		status.Details["connection_latency"], status.Details["tls_version"],
+		status.Details["tls_curve"], status.Details["post_quantum"])
 }
 
 func TestCheck_MTLS_CertExpiryCheck(t *testing.T) {
