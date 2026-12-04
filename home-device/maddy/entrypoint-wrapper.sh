@@ -57,7 +57,7 @@ LOCAL_DOMAINS=$(printf '%s' "$MAIL_DOMAIN" | tr ',' ' ' | tr -s ' ')
 if [ ! -f /data/tls/cert.pem ] || [ ! -f /data/tls/key.pem ]; then
   echo "Generating self-signed TLS certificate for ${MAIL_HOSTNAME}..."
   mkdir -p /data/tls
-  openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+  openssl req -x509 -nodes -days 365 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -sha384 \
     -keyout /data/tls/key.pem \
     -out /data/tls/cert.pem \
     -subj "/C=US/ST=State/L=City/O=DarkPipe/CN=${MAIL_HOSTNAME}" \
