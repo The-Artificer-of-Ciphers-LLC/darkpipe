@@ -71,6 +71,13 @@ chmod 0600 /etc/wireguard/wg0.conf
 chown root:root /etc/wireguard/wg0.conf
 log_info "Config installed at /etc/wireguard/wg0.conf with mode 0600"
 
+# Verify 256-bit PresharedKey for post-quantum HNDL defense
+if grep -q "^PresharedKey[[:space:]]*=" /etc/wireguard/wg0.conf; then
+    log_info "PresharedKey configured (256-bit symmetric quantum resistance active)"
+else
+    log_warn "No PresharedKey configured in /etc/wireguard/wg0.conf. Recommend adding a 256-bit PresharedKey (wg genpsk) or deploying Rosenpass for continuous post-quantum PSK rotation."
+fi
+
 # Verify PersistentKeepalive is present (critical for NAT traversal)
 if grep -q "PersistentKeepalive" /etc/wireguard/wg0.conf; then
     log_info "PersistentKeepalive detected in config (NAT traversal enabled)"

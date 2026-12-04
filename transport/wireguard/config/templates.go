@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"text/template"
+
+	"github.com/darkpipe/darkpipe/transport/wireguard/keygen"
 )
 
 // CloudConfig represents the WireGuard configuration for the cloud hub.
@@ -18,6 +20,9 @@ type CloudConfig struct {
 	ListenPort     int    // Default: 51820
 	HomePubKey     string
 	HomeAllowedIPs string // Default: "10.8.0.2/32"
+	// PresharedKey is an optional base64-encoded 256-bit WireGuard PSK providing
+	// symmetric quantum resistance against Harvest Now, Decrypt Later (HNDL) attacks.
+	PresharedKey string
 }
 
 // HomeConfig represents the WireGuard configuration for the home spoke.
@@ -28,6 +33,9 @@ type HomeConfig struct {
 	CloudEndpoint       string
 	CloudAllowedIPs     string // Default: "10.8.0.1/32"
 	PersistentKeepalive int    // Default: 25
+	// PresharedKey is an optional base64-encoded 256-bit WireGuard PSK providing
+	// symmetric quantum resistance against Harvest Now, Decrypt Later (HNDL) attacks.
+	PresharedKey string
 }
 
 const cloudTemplate = `[Interface]
@@ -38,6 +46,9 @@ ListenPort = {{.ListenPort}}
 [Peer]
 PublicKey = {{.HomePubKey}}
 AllowedIPs = {{.HomeAllowedIPs}}
+{{- if .PresharedKey}}
+PresharedKey = {{.PresharedKey}}
+{{- end}}
 `
 
 const homeTemplate = `[Interface]
@@ -49,6 +60,9 @@ PublicKey = {{.CloudPubKey}}
 Endpoint = {{.CloudEndpoint}}
 AllowedIPs = {{.CloudAllowedIPs}}
 PersistentKeepalive = {{.PersistentKeepalive}}
+{{- if .PresharedKey}}
+PresharedKey = {{.PresharedKey}}
+{{- end}}
 `
 
 // GenerateCloudConfig generates a WireGuard configuration file for the cloud hub.
@@ -71,6 +85,11 @@ func GenerateCloudConfig(cfg CloudConfig) (string, error) {
 	}
 	if cfg.HomePubKey == "" {
 		return "", fmt.Errorf("HomePubKey is required")
+	}
+	if cfg.PresharedKey != "" {
+		if err := keygen.ValidatePreSharedKey(cfg.PresharedKey); err != nil {
+			return "", fmt.Errorf("invalid PresharedKey: %w", err)
+		}
 	}
 
 	// Parse and execute template
@@ -111,6 +130,11 @@ func GenerateHomeConfig(cfg HomeConfig) (string, error) {
 	}
 	if cfg.CloudEndpoint == "" {
 		return "", fmt.Errorf("CloudEndpoint is required")
+	}
+	if cfg.PresharedKey != "" {
+		if err := keygen.ValidatePreSharedKey(cfg.PresharedKey); err != nil {
+			return "", fmt.Errorf("invalid PresharedKey: %w", err)
+		}
 	}
 
 	// Parse and execute template
