@@ -243,23 +243,25 @@ Add this A record to your DNS now:
 
 ### 4. Publish DNS records
 
-On the home device (where the DKIM key will live), download the DNS tool for your platform (`linux-amd64` or `linux-arm64`):
+On the home device (where the DKIM key will live), go to the repo clone and download the DNS tool for your platform (`linux-amd64` or `linux-arm64`). Every step here runs as your normal user, without `sudo`:
 
 ```bash
+cd ~/darkpipe   # the repo clone on the home device
 curl -LO https://github.com/The-Artificer-of-Ciphers-LLC/darkpipe/releases/latest/download/dns-setup-linux-arm64
 chmod +x dns-setup-linux-arm64
 ```
 
-Preview the records (a dry run; nothing changes):
+Preview the records. This changes nothing in your DNS, but it does write two things in the clone: the DKIM key pair in `dkim/` and a `DNS-RECORDS.md` guide. Both are ignored by git, so the private key can't be committed by accident.
 
 ```bash
 ./dns-setup-linux-arm64 \
   --domain example.com \
   --relay-hostname relay.example.com \
-  --relay-ip <VPS-public-IP>
+  --relay-ip <VPS-public-IP> \
+  --dkim-key-dir dkim
 ```
 
-It lists MX, A, SPF, DKIM, DMARC, mail SRV and autoconfig/autodiscover records, writes them to `DNS-RECORDS.md`, and generates the DKIM key. Note the DKIM selector it prints (for example `darkpipe-2026q4`) and put it in `home-device/.env` as `DKIM_SELECTOR`.
+It lists MX, A, SPF, DKIM, DMARC, mail SRV and autoconfig/autodiscover records. Pass the same `--dkim-key-dir dkim` on every run, so `--apply` publishes the key you just made instead of creating a new one (the default, `/etc/darkpipe/dkim`, needs root). Note the DKIM selector it prints (for example `darkpipe-2026q4`) and put it in `home-device/.env` as `DKIM_SELECTOR`.
 
 Apply the records. The tool detects your DNS provider from the domain's NS records: Cloudflare needs a token, Route53 needs standard AWS credentials, and any other provider means adding the printed records by hand.
 
@@ -270,15 +272,15 @@ export CLOUDFLARE_API_TOKEN=<your-token>     # Cloudflare only
   --domain example.com \
   --relay-hostname relay.example.com \
   --relay-ip <VPS-public-IP> \
+  --dkim-key-dir dkim \
   --apply
 ```
 
 Install the DKIM key where Rspamd signs your outgoing mail. The file must be named `<domain>.<selector>.key`:
 
 ```bash
-cd ~/darkpipe   # the repo clone on the home device
 mkdir -p home-device/spam-filter/rspamd/dkim-keys
-cp /etc/darkpipe/dkim/darkpipe-2026q4.private.pem home-device/spam-filter/rspamd/dkim-keys/example.com.darkpipe-2026q4.key
+cp dkim/darkpipe-2026q4.private.pem home-device/spam-filter/rspamd/dkim-keys/example.com.darkpipe-2026q4.key
 ```
 
 DNS takes 5–60 minutes to propagate. Then validate, and only go on once every check passes:

@@ -27,7 +27,7 @@ See the [Quick Start](../../README.md#quick-start) for where these tools fit in 
 | `--apply` | `false` | Create the records via the detected DNS provider. Without it, the run is a dry-run |
 | `--validate-only` | `false` | Only check existing records; do not generate or apply |
 | `--rotate-dkim` | `false` | Generate a new DKIM key pair with a new selector and print the new record |
-| `--dkim-key-dir` | `/etc/darkpipe/dkim` | Directory for DKIM private/public key files |
+| `--dkim-key-dir` | `/etc/darkpipe/dkim` | Directory for DKIM private/public key files. The default needs root; the README Quick Start uses `dkim` inside the repo clone instead. Use the same directory on every run |
 | `--dkim-selector-prefix` | `darkpipe` | Prefix for time-based selectors (see DKIM selectors below) |
 | `--dkim-key-bits` | `2048` | RSA key size in bits |
 | `--dmarc-policy` | `none` | DMARC policy: `none`, `quarantine`, or `reject` |

@@ -75,12 +75,12 @@ Re-running `setup` in the same directory offers to upgrade the existing configur
 
 `dns-setup` auto-detects your DNS provider from the domain's NS records. Cloudflare needs `CLOUDFLARE_API_TOKEN`; Route53 needs standard AWS credentials. There is no `--provider` flag. For any other provider, add the records from the printed list (or `DNS-RECORDS.md`) in your DNS control panel.
 
-The dry run prints every record, writes a `DNS-RECORDS.md` guide for manual entry, and generates the DKIM key pair in `/etc/darkpipe/dkim/` (selector format: `darkpipe-<year>q<quarter>`, e.g. `darkpipe-2026q4`). Outbound mail is DKIM-signed by **Rspamd on the home device**, not on the relay, so the key goes there.
+The dry run changes no DNS records. It prints every record, writes a `DNS-RECORDS.md` guide for manual entry, and generates the DKIM key pair in the `--dkim-key-dir` folder (selector format: `darkpipe-<year>q<quarter>`, e.g. `darkpipe-2026q4`). The README uses `--dkim-key-dir dkim` inside the repo clone so no step needs root; the default, `/etc/darkpipe/dkim/`, does. Use the same folder on every run, or the tool makes a new key. Outbound mail is DKIM-signed by **Rspamd on the home device**, not on the relay, so the key goes there.
 
 You can also have the tool send a DKIM-signed test message:
 
 ```bash
-./dns-setup-linux-amd64 --domain example.com --relay-hostname relay.example.com --relay-ip YOUR_VPS_IP --send-test you@external-mail.com
+./dns-setup-linux-amd64 --domain example.com --relay-hostname relay.example.com --relay-ip YOUR_VPS_IP --dkim-key-dir dkim --send-test you@external-mail.com
 ```
 
 ## Deploying
