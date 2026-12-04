@@ -32,7 +32,7 @@ const categories = [
     questions: [
       {
         q: 'What VPS provider should I use?',
-        a: '<strong>Recommended:</strong> Hetzner (best price/performance, EU-based, SMTP-friendly), Vultr (port 25 after account verification), OVH (SMTP-friendly, good EU presence).<br><br><strong>Avoid:</strong> DigitalOcean (blocks port 25, no exceptions), Google Cloud (blocks port 25), AWS EC2 (port 25 throttled).<br><br><strong>Key requirement:</strong> Port 25 must be open for SMTP.',
+        a: '<strong>Recommended:</strong> Hetzner (best price/performance, EU-based; port 25 on request once the account is a month old and the first invoice is paid, per the <a href="https://docs.hetzner.com/cloud/servers/faq/" target="_blank" rel="noopener noreferrer">Hetzner Cloud FAQ</a>), Vultr (port 25 after account verification), OVH (SMTP-friendly, good EU presence).<br><br><strong>Avoid:</strong> DigitalOcean (blocks port 25, no exceptions), Google Cloud (blocks port 25), AWS EC2 (port 25 throttled).<br><br><strong>Key requirement:</strong> Port 25 must be open for SMTP. Many providers block it on new accounts, and unblocking can take from a day to several weeks, so request it before you start setup.',
       },
       {
         q: 'Can I run everything on one server?',
