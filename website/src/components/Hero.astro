@@ -1,5 +1,25 @@
 ---
 import ArchitectureDiagram from './ArchitectureDiagram.astro';
+
+// The hero badge shows the latest release's major.minor version, read from
+// GitHub when the static site is built (visitors' browsers never call GitHub).
+// If the lookup fails, the build falls back to FALLBACK_VERSION, so keep it
+// at the current minor line when cutting a minor release.
+const FALLBACK_VERSION = 'v1.2';
+let releaseVersion = FALLBACK_VERSION;
+try {
+  const res = await fetch(
+    'https://api.github.com/repos/The-Artificer-of-Ciphers-LLC/darkpipe/releases/latest',
+    { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5000) },
+  );
+  if (res.ok) {
+    const { tag_name } = await res.json();
+    const match = /^v(\d+)\.(\d+)\.\d+$/.exec(tag_name ?? '');
+    if (match) releaseVersion = `v${match[1]}.${match[2]}`;
+  }
+} catch {
+  // Offline or rate-limited build: keep the fallback.
+}
 ---
 
 <section class="relative overflow-hidden pt-32 pb-20 md:pt-40 md:pb-28" aria-labelledby="hero-heading">
@@ -22,7 +42,7 @@ import ArchitectureDiagram from './ArchitectureDiagram.astro';
           <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-pipe opacity-75"></span>
           <span class="relative inline-flex h-2 w-2 rounded-full bg-pipe"></span>
         </span>
-        <span class="font-mono text-xs font-medium tracking-wider text-pipe">v1.1 SHIPPED · OPEN SOURCE · AGPLv3</span>
+        <span class="font-mono text-xs font-medium tracking-wider text-pipe">{releaseVersion} SHIPPED · OPEN SOURCE · AGPLv3</span>
       </div>
     </div>
 
