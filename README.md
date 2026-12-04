@@ -50,8 +50,8 @@ Internet ──> Cloud Relay (VPS) ──[WireGuard/mTLS]──> Home Device (yo
 - Shared family calendars and contacts
 
 **Transport Security**
-- WireGuard full tunnel (simple setup, kernel-level encryption)
-- mTLS with internal PKI (minimal footprint, certificate-based auth)
+- WireGuard full tunnel (kernel-level encryption with 256-bit `PresharedKey`)
+- Strict TLS 1.3 mTLS with `ML-KEM-1024`/hybrids and `ML-DSA-87`/ECDSA P-384 internal PKI
 - Automatic certificate rotation (configurable: 30/60/90 days)
 - TLS 1.2+ enforced on all IMAP provider connections
 
@@ -68,7 +68,7 @@ Internet ──> Cloud Relay (VPS) ──[WireGuard/mTLS]──> Home Device (yo
 - Automated DKIM key rotation
 
 **Offline Queue**
-- Encrypted queue with age encryption (filippo.io/age)
+- Encrypted queue with `age` ML-KEM-768+X25519 hybrid encryption (`filippo.io/age`)
 - S3-compatible overflow storage (Storj, AWS S3, MinIO)
 - Configurable queue-or-bounce behavior
 - Automatic drain when home device reconnects
@@ -181,9 +181,9 @@ DarkPipe runs on any Docker-capable system. Platform-specific guides available:
 ## Documentation
 
 - **Learn** — [First Email tutorial](docs/tutorials/first-email.md): one safe path from zero to your first email, step by step
-- **How to** — [Quick Start](docs/quickstart.md): the full deployment, VPS to first email · [Migration guide](docs/migration.md): import mail from 7 providers · [Platform guides](deploy/platform-guides/): Raspberry Pi, NAS, Proxmox, macOS
-- **Reference** — [Configuration](docs/configuration.md): every variable and profile · [CLI reference](docs/reference/cli.md): `dns-setup` and `darkpipe-setup` · [VPS providers](docs/vps-providers.md): port 25 compatibility
-- **Understand** — [Architecture](docs/architecture.md): the split design and why · [Security model](docs/security.md): threat model and encryption
+- **How to** — [Quick Start](docs/quickstart.md): the full deployment, VPS to first email · [Harden post-quantum security](docs/how-to/harden-post-quantum-security.md): rotate queue keys, add WireGuard PSKs, and verify PQC TLS · [Migration guide](docs/migration.md): import mail from 7 providers · [Platform guides](deploy/platform-guides/): Raspberry Pi, NAS, Proxmox, macOS
+- **Reference** — [Configuration](docs/configuration.md): every variable and profile · [Cryptography](docs/reference/cryptography.md): algorithms, key formats, and TLS/PKI specs · [CLI reference](docs/reference/cli.md): `dns-setup` and `darkpipe-setup` · [VPS providers](docs/vps-providers.md): port 25 compatibility
+- **Understand** — [Architecture](docs/architecture.md): the split design and why · [Security model](docs/security.md): threat model and encryption · [Post-quantum security](docs/post-quantum-security.md): PQC posture, HNDL threat model, and roadmap
 - [FAQ](docs/faq.md): common questions and troubleshooting · [Contributing](docs/contributing.md): development setup and conventions
 
 ## Community and Support

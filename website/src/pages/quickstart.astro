@@ -43,20 +43,21 @@ telnet gmail-smtp-in.l.google.com 25</code></pre>
       <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div class="rounded-lg border border-pipe/20 bg-pipe/[0.04] p-4">
           <p class="font-mono text-xs font-medium text-pipe">WireGuard <span class="text-ghost">(Recommended)</span></p>
-          <p class="mt-2 text-sm text-mist">Full encrypted tunnel. Simpler setup, widely supported. Uses UDP port 51820.</p>
+          <p class="mt-2 text-sm text-mist">Full encrypted tunnel with a 256-bit <code>PresharedKey</code> (<code>wg genpsk</code>) for post-quantum HNDL protection. Uses UDP port 51820.</p>
         </div>
         <div class="rounded-lg border border-slate-mid/30 bg-slate-deep p-4">
           <p class="font-mono text-xs font-medium text-cloud">mTLS</p>
-          <p class="mt-2 text-sm text-mist">Mutual TLS authentication. No VPN needed, minimal footprint. <strong>Advanced</strong> — the checked-in home compose assumes WireGuard.</p>
+          <p class="mt-2 text-sm text-mist">Strict TLS 1.3 + <code>ML-KEM-1024</code> / <code>ML-DSA-87</code> mutual TLS authentication. No VPN needed, minimal footprint. <strong>Advanced</strong> — the checked-in home compose assumes WireGuard.</p>
         </div>
       </div>
       <div class="mt-4">
         <p class="mb-2 text-xs font-medium uppercase tracking-wider text-ghost">WireGuard setup</p>
-        <pre class="overflow-x-auto rounded-lg border border-slate-mid/30 bg-slate-deep p-4 font-mono text-xs text-cloud"><code># 1. On each machine, generate a key pair (cloud + home)
+        <pre class="overflow-x-auto rounded-lg border border-slate-mid/30 bg-slate-deep p-4 font-mono text-xs text-cloud"><code># 1. On each machine, generate a key pair (cloud + home) and one shared 256-bit PSK
 sudo apt install -y wireguard-tools
 PRIVATE_KEY=$(wg genkey)
 echo "Private key: $PRIVATE_KEY"
 echo "Public key:  $(echo "$PRIVATE_KEY" | wg pubkey)"
+wg genpsk   # Add the same PresharedKey under [Peer] on both hosts
 # Write wg0.conf on each machine: cloud 10.8.0.1 / home 10.8.0.2
 # (ready-made templates in transport/wireguard/config)
 

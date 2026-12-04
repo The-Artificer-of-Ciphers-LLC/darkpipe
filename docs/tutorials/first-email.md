@@ -62,6 +62,15 @@ echo "Public key:  $(echo "$PRIVATE_KEY" | wg pubkey)"
 
 Write down all four values: cloud private key, cloud public key, home private key, home public key.
 
+Next, on the **VPS only**, generate a shared pre-shared key — we add this to protect tunnel traffic against future quantum decryption ([post-quantum security](../post-quantum-security.md)):
+
+```bash
+PSK=$(wg genpsk)
+echo "PresharedKey: $PSK"
+```
+
+Write down this `PresharedKey` as well; both machines will use the exact same value.
+
 **On the VPS**, create `/etc/wireguard/wg0.conf`:
 
 ```ini
@@ -72,6 +81,7 @@ ListenPort = 51820
 
 [Peer]
 PublicKey = <home-public-key>
+PresharedKey = <preshared-key>
 AllowedIPs = 10.8.0.2/32
 ```
 
@@ -84,6 +94,7 @@ PrivateKey = <home-private-key>
 
 [Peer]
 PublicKey = <cloud-public-key>
+PresharedKey = <preshared-key>
 Endpoint = <VPS-public-IP>:51820
 AllowedIPs = 10.8.0.1/32
 PersistentKeepalive = 25
