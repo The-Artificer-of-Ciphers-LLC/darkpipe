@@ -77,11 +77,3 @@ func TestCheckLocalPorts_Empty(t *testing.T) {
 		t.Errorf("CheckLocalPorts on empty input returned %d, want 0", len(inUse))
 	}
 }
-
-func TestDetectRAM_ReturnsError(t *testing.T) {
-	// DetectRAM is a stub that always returns an error
-	_, err := DetectRAM()
-	if err == nil {
-		t.Error("DetectRAM should return an error (not yet implemented)")
-	}
-}

@@ -4,14 +4,14 @@
 package setupwizard
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"time"
+	"path/filepath"
 
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/compose"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/config"
-	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrate"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/secrets"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/validate"
 	"github.com/pterm/pterm"
@@ -22,189 +22,296 @@ const (
 	advancedSetupMode = "Advanced (customize everything)"
 )
 
-// Flow orchestrates interactive setup behind one setup wizard Module.
-type Flow struct{}
+// Prompter abstracts interactive prompts so Flow can be tested without a TTY.
+type Prompter interface {
+	Input(message, defaultVal string, validateFn func(string) error) (string, error)
+	Select(message string, options []string, defaultVal string, descFn func(string, int) string) (string, error)
+	Confirm(message string, defaultVal bool) (bool, error)
+}
 
-// NewFlow creates a setup wizard flow.
-func NewFlow() *Flow { return &Flow{} }
+type surveyPrompter struct{}
+
+func (p *surveyPrompter) Input(message, defaultVal string, validateFn func(string) error) (string, error) {
+	prompt := &survey.Input{
+		Message: message,
+		Default: defaultVal,
+	}
+	var opts []survey.AskOpt
+	if validateFn != nil {
+		opts = append(opts, survey.WithValidator(func(val interface{}) error {
+			return validateFn(val.(string))
+		}))
+	}
+	var out string
+	if err := survey.AskOne(prompt, &out, opts...); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+func (p *surveyPrompter) Select(message string, options []string, defaultVal string, descFn func(string, int) string) (string, error) {
+	prompt := &survey.Select{
+		Message:     message,
+		Options:     options,
+		Default:     defaultVal,
+		Description: descFn,
+	}
+	var out string
+	if err := survey.AskOne(prompt, &out); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+func (p *surveyPrompter) Confirm(message string, defaultVal bool) (bool, error) {
+	prompt := &survey.Confirm{
+		Message: message,
+		Default: defaultVal,
+	}
+	var out bool
+	if err := survey.AskOne(prompt, &out); err != nil {
+		return false, err
+	}
+	return out, nil
+}
+
+// ApplyOptions configures where Apply writes generated setup artifacts.
+type ApplyOptions struct {
+	WorkDir string
+}
+
+// ApplyResult summarizes the artifacts written by Apply.
+type ApplyResult struct {
+	SecretsDir    string
+	ComposePath   string
+	ConfigPath    string
+	MarkerPath    string
+	AdminPassword string
+}
+
+// Flow orchestrates interactive setup behind one setup wizard Module.
+type Flow struct {
+	prompter Prompter
+	checker  *validate.Checker
+	workDir  string
+}
+
+// NewFlow creates a setup wizard flow with default interactive dependencies.
+func NewFlow() *Flow {
+	return NewFlowWithDeps(&surveyPrompter{}, validate.NewChecker(), ".")
+}
+
+// NewFlowWithDeps creates a setup wizard flow with explicit dependencies.
+func NewFlowWithDeps(prompter Prompter, checker *validate.Checker, workDir string) *Flow {
+	if prompter == nil {
+		prompter = &surveyPrompter{}
+	}
+	if checker == nil {
+		checker = validate.NewChecker()
+	}
+	if workDir == "" {
+		workDir = "."
+	}
+	return &Flow{
+		prompter: prompter,
+		checker:  checker,
+		workDir:  workDir,
+	}
+}
 
 // Run executes the interactive setup wizard.
-func (f *Flow) Run() {
+func (f *Flow) Run() error {
 	pterm.DefaultHeader.WithFullWidth().Println("DarkPipe Setup Wizard")
 	pterm.Info.Println("This wizard will help you configure DarkPipe mail server")
 	fmt.Println()
 
-	cfg, ok := prepareConfig()
-	if !ok {
-		return
+	cfg, existing, err := Prepare(f.workDir)
+	if err != nil {
+		pterm.Warning.Printf("Failed to load existing config: %v\n", err)
+		cfg = config.DefaultConfig()
+	} else if existing {
+		pterm.Info.Printf("Found existing configuration (version %s)\n", cfg.Version)
+		upgrade, err := f.prompter.Confirm("Upgrade existing configuration?", true)
+		if err != nil {
+			pterm.Error.Println("Setup cancelled")
+			return fmt.Errorf("setup cancelled: %w", err)
+		}
+		if !upgrade {
+			pterm.Warning.Println("Using existing configuration without changes")
+			return nil
+		}
 	}
 
-	var setupMode string
-	modePrompt := &survey.Select{
-		Message: "Setup mode:",
-		Options: []string{quickSetupMode, advancedSetupMode},
-		Default: quickSetupMode,
-	}
-	if err := survey.AskOne(modePrompt, &setupMode); err != nil {
+	setupMode, err := f.prompter.Select(
+		"Setup mode:",
+		[]string{quickSetupMode, advancedSetupMode},
+		quickSetupMode,
+		nil,
+	)
+	if err != nil {
 		pterm.Error.Println("Setup cancelled")
-		return
+		return fmt.Errorf("setup cancelled: %w", err)
 	}
 
 	fmt.Println()
 	pterm.DefaultSection.Println("Configuration")
 
-	if err := askRequiredQuestions(cfg); err != nil {
+	if err := f.askRequiredQuestions(cfg); err != nil {
 		pterm.Error.Printf("Setup failed: %v\n", err)
-		return
+		return fmt.Errorf("setup failed: %w", err)
 	}
 
 	if !isQuickSetupMode(setupMode) {
-		if err := askAdvancedQuestions(cfg); err != nil {
+		if err := f.askAdvancedQuestions(cfg); err != nil {
 			pterm.Error.Printf("Setup failed: %v\n", err)
-			return
+			return fmt.Errorf("setup failed: %w", err)
 		}
 	}
 
-	if err := migrate.ValidateConfig(cfg); err != nil {
+	if err := cfg.Validate(); err != nil {
 		pterm.Error.Printf("Configuration validation failed: %v\n", err)
-		return
+		return fmt.Errorf("configuration validation failed: %w", err)
 	}
 
 	fmt.Println()
 	pterm.DefaultSection.Println("Configuration Summary")
 	displaySummary(cfg)
 
-	proceed := false
-	confirmPrompt := &survey.Confirm{
-		Message: "Proceed with this configuration?",
-		Default: true,
-	}
-	if err := survey.AskOne(confirmPrompt, &proceed); err != nil || !proceed {
-		pterm.Warning.Println("Setup cancelled")
-		return
-	}
-
-	generateOutputs(cfg)
-}
-
-func existingConfigExists() bool {
-	_, err := os.Stat(config.ConfigFile)
-	return err == nil
-}
-
-func prepareConfig() (*config.Config, bool) {
-	cfg := config.DefaultConfig()
-	if !existingConfigExists() {
-		return cfg, true
-	}
-
-	existingCfg, err := config.LoadConfig(config.ConfigFile)
+	proceed, err := f.prompter.Confirm("Proceed with this configuration?", true)
 	if err != nil {
-		pterm.Warning.Printf("Failed to load existing config: %v\n", err)
-		return cfg, true
+		pterm.Warning.Println("Setup cancelled")
+		return fmt.Errorf("setup cancelled: %w", err)
+	}
+	if !proceed {
+		pterm.Warning.Println("Setup cancelled")
+		return nil
 	}
 
-	pterm.Info.Printf("Found existing configuration (version %s)\n", existingCfg.Version)
+	fmt.Println()
+	pterm.DefaultSection.Println("Generating Configuration Files")
+	progressbar, _ := pterm.DefaultProgressbar.WithTotal(4).WithTitle("Setup Progress").Start()
 
-	upgrade := false
-	prompt := &survey.Confirm{
-		Message: "Upgrade existing configuration?",
-		Default: true,
+	result, err := Apply(cfg, ApplyOptions{WorkDir: f.workDir})
+	if err != nil {
+		if progressbar != nil {
+			_, _ = progressbar.Stop()
+		}
+		pterm.Error.Printf("Failed to apply configuration: %v\n", err)
+		return err
 	}
-	if err := survey.AskOne(prompt, &upgrade); err != nil {
-		pterm.Error.Println("Setup cancelled")
-		return nil, false
-	}
-
-	if !upgrade {
-		pterm.Warning.Println("Using existing configuration without changes")
-		return nil, false
-	}
-
-	if err := migrate.Migrate(existingCfg); err != nil {
-		pterm.Error.Printf("Migration failed: %v\n", err)
-		return nil, false
+	if progressbar != nil {
+		progressbar.Add(4)
+		_, _ = progressbar.Stop()
 	}
 
-	return existingCfg, true
+	fmt.Println()
+	pterm.DefaultBox.WithTitle("Setup Complete!").WithTitleTopCenter().Println(setupCompleteMessage(cfg.MailDomain, result.AdminPassword))
+	return nil
+}
+
+// Prepare loads and migrates an existing configuration in workDir, or returns DefaultConfig if none exists.
+// The boolean return value reports whether an existing configuration file was found.
+func Prepare(workDir string) (*config.Config, bool, error) {
+	if workDir == "" {
+		workDir = "."
+	}
+	configPath := filepath.Join(workDir, config.ConfigFile)
+	if _, err := os.Stat(configPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return config.DefaultConfig(), false, nil
+		}
+		return nil, false, err
+	}
+
+	existingCfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		return nil, true, err
+	}
+
+	if err := existingCfg.Migrate(); err != nil {
+		return nil, true, fmt.Errorf("migration failed: %w", err)
+	}
+
+	return existingCfg, true, nil
+}
+
+// Apply validates cfg and writes secrets/, docker-compose.yml, .darkpipe.yml, and .darkpipe-configured into opts.WorkDir.
+func Apply(cfg *config.Config, opts ApplyOptions) (*ApplyResult, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("configuration validation failed: %w", err)
+	}
+
+	workDir := opts.WorkDir
+	if workDir == "" {
+		workDir = "."
+	}
+	if err := os.MkdirAll(workDir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create work directory: %w", err)
+	}
+
+	secretsDir := filepath.Join(workDir, config.SecretsDir)
+	composePath := filepath.Join(workDir, "docker-compose.yml")
+	configPath := filepath.Join(workDir, config.ConfigFile)
+	markerPath := filepath.Join(workDir, ".darkpipe-configured")
+
+	if err := secrets.GenerateSecrets(secretsDir); err != nil {
+		return nil, fmt.Errorf("failed to generate secrets: %w", err)
+	}
+	if err := compose.Generate(cfg, composePath); err != nil {
+		return nil, fmt.Errorf("failed to generate compose file: %w", err)
+	}
+	if err := config.SaveConfig(cfg, configPath); err != nil {
+		return nil, fmt.Errorf("failed to save config: %w", err)
+	}
+	if err := os.WriteFile(markerPath, []byte("configured"), 0644); err != nil {
+		return nil, fmt.Errorf("failed to create marker file: %w", err)
+	}
+
+	adminPassword, err := secrets.ReadSecret(secretsDir, "admin_password.txt")
+	if err != nil {
+		pterm.Warning.Printf("Could not read generated admin password: %v\n", err)
+	}
+
+	return &ApplyResult{
+		SecretsDir:    secretsDir,
+		ComposePath:   composePath,
+		ConfigPath:    configPath,
+		MarkerPath:    markerPath,
+		AdminPassword: adminPassword,
+	}, nil
 }
 
 func isQuickSetupMode(setupMode string) bool {
 	return setupMode == quickSetupMode
 }
 
-func askRequiredQuestions(cfg *config.Config) error {
-	if err := askMailDomain(cfg); err != nil {
+func (f *Flow) askRequiredQuestions(cfg *config.Config) error {
+	if err := f.askMailDomain(cfg); err != nil {
 		return err
 	}
-	if err := askRelayHostname(cfg); err != nil {
+	if err := f.askRelayHostname(cfg); err != nil {
 		return err
 	}
-	return askAdminEmail(cfg)
+	return f.askAdminEmail(cfg)
 }
 
-func askAdvancedQuestions(cfg *config.Config) error {
-	if err := askMailServer(cfg); err != nil {
+func (f *Flow) askAdvancedQuestions(cfg *config.Config) error {
+	if err := f.askMailServer(cfg); err != nil {
 		return err
 	}
-	if err := askWebmail(cfg); err != nil {
+	if err := f.askWebmail(cfg); err != nil {
 		return err
 	}
-	if err := askCalendar(cfg); err != nil {
+	if err := f.askCalendar(cfg); err != nil {
 		return err
 	}
-	if err := askTransport(cfg); err != nil {
+	if err := f.askTransport(cfg); err != nil {
 		return err
 	}
-	if err := askQueueEnabled(cfg); err != nil {
+	if err := f.askQueueEnabled(cfg); err != nil {
 		return err
 	}
-	return askStrictMode(cfg)
-}
-
-func generateOutputs(cfg *config.Config) {
-	fmt.Println()
-	pterm.DefaultSection.Println("Generating Configuration Files")
-
-	progressbar, _ := pterm.DefaultProgressbar.WithTotal(4).WithTitle("Setup Progress").Start()
-
-	progressbar.UpdateTitle("Generating Docker secrets...")
-	if err := secrets.GenerateSecrets(config.SecretsDir); err != nil {
-		pterm.Error.Printf("Failed to generate secrets: %v\n", err)
-		return
-	}
-	progressbar.Increment()
-
-	progressbar.UpdateTitle("Creating docker-compose.yml...")
-	if err := compose.Generate(cfg, "docker-compose.yml"); err != nil {
-		pterm.Error.Printf("Failed to generate compose file: %v\n", err)
-		return
-	}
-	progressbar.Increment()
-
-	progressbar.UpdateTitle("Saving configuration...")
-	if err := config.SaveConfig(cfg, config.ConfigFile); err != nil {
-		pterm.Error.Printf("Failed to save config: %v\n", err)
-		return
-	}
-	progressbar.Increment()
-
-	progressbar.UpdateTitle("Creating setup marker...")
-	if err := os.WriteFile(".darkpipe-configured", []byte("configured"), 0644); err != nil {
-		pterm.Error.Printf("Failed to create marker file: %v\n", err)
-		return
-	}
-	progressbar.Increment()
-
-	progressbar.Stop()
-
-	adminPassword, err := secrets.ReadSecret(config.SecretsDir, "admin_password.txt")
-	if err != nil {
-		pterm.Warning.Printf("Could not read generated admin password: %v\n", err)
-	}
-
-	fmt.Println()
-	pterm.DefaultBox.WithTitle("Setup Complete!").WithTitleTopCenter().Println(setupCompleteMessage(cfg.MailDomain, adminPassword))
+	return f.askStrictMode(cfg)
 }
 
 func setupCompleteMessage(mailDomain, adminPassword string) string {
@@ -221,66 +328,69 @@ func setupCompleteMessage(mailDomain, adminPassword string) string {
 	return msg
 }
 
-func askMailDomain(cfg *config.Config) error {
-	prompt := &survey.Input{
-		Message: "Primary mail domain:",
-		Default: cfg.MailDomain,
-	}
-	validator := survey.WithValidator(func(val interface{}) error {
-		domain := val.(string)
+func (f *Flow) askMailDomain(cfg *config.Config) error {
+	val, err := f.prompter.Input("Primary mail domain:", cfg.MailDomain, func(domain string) error {
 		spinner, _ := pterm.DefaultSpinner.Start("Validating DNS for " + domain + "...")
 
-		err := validate.ValidateDomain(domain)
-		if err != nil {
-			spinner.Fail("DNS validation warning: " + err.Error())
+		if err := f.checker.ValidateDomain(domain); err != nil {
+			if spinner != nil {
+				spinner.Fail("DNS validation warning: " + err.Error())
+			}
 			pterm.Warning.Println("You can continue setup, but make sure to configure DNS before starting services")
 			return nil
 		}
 
-		spinner.Success("DNS validation passed")
+		if spinner != nil {
+			spinner.Success("DNS validation passed")
+		}
 		return nil
 	})
-
-	return survey.AskOne(prompt, &cfg.MailDomain, validator)
+	if err != nil {
+		return err
+	}
+	cfg.MailDomain = val
+	return nil
 }
 
-func askRelayHostname(cfg *config.Config) error {
-	prompt := &survey.Input{
-		Message: "Cloud relay hostname (must have port 25 open):",
-		Default: cfg.RelayHostname,
-	}
-	validator := survey.WithValidator(func(val interface{}) error {
-		hostname := val.(string)
+func (f *Flow) askRelayHostname(cfg *config.Config) error {
+	val, err := f.prompter.Input("Cloud relay hostname (must have port 25 open):", cfg.RelayHostname, func(hostname string) error {
 		spinner, _ := pterm.DefaultSpinner.Start("Testing SMTP port 25 on " + hostname + "...")
 
-		err := validate.ValidateSMTPPort(hostname, 25, 5*time.Second)
-		if err != nil {
-			spinner.Fail("Port 25 test warning: " + err.Error())
+		if err := f.checker.ValidateSMTPPort(hostname, 25); err != nil {
+			if spinner != nil {
+				spinner.Fail("Port 25 test warning: " + err.Error())
+			}
 			pterm.Warning.Println("Many VPS providers block port 25. Ensure your provider allows SMTP.")
 			return nil
 		}
 
-		spinner.Success("Port 25 is accessible")
+		if spinner != nil {
+			spinner.Success("Port 25 is accessible")
+		}
 		return nil
 	})
-
-	return survey.AskOne(prompt, &cfg.RelayHostname, validator)
-}
-
-func askAdminEmail(cfg *config.Config) error {
-	prompt := &survey.Input{
-		Message: "Admin email address:",
-		Default: cfg.AdminEmail,
+	if err != nil {
+		return err
 	}
-	return survey.AskOne(prompt, &cfg.AdminEmail)
+	cfg.RelayHostname = val
+	return nil
 }
 
-func askMailServer(cfg *config.Config) error {
-	prompt := &survey.Select{
-		Message: "Mail server component:",
-		Options: []string{"stalwart", "maddy", "postfix-dovecot"},
-		Default: cfg.MailServer,
-		Description: func(value string, index int) string {
+func (f *Flow) askAdminEmail(cfg *config.Config) error {
+	val, err := f.prompter.Input("Admin email address:", cfg.AdminEmail, nil)
+	if err != nil {
+		return err
+	}
+	cfg.AdminEmail = val
+	return nil
+}
+
+func (f *Flow) askMailServer(cfg *config.Config) error {
+	val, err := f.prompter.Select(
+		"Mail server component:",
+		[]string{"stalwart", "maddy", "postfix-dovecot"},
+		cfg.MailServer,
+		func(value string, index int) string {
 			descriptions := map[string]string{
 				"stalwart":        "Modern, all-in-one (Rust, IMAP4rev2/JMAP/CalDAV/CardDAV)",
 				"maddy":           "Minimal, Go-based single binary",
@@ -288,16 +398,20 @@ func askMailServer(cfg *config.Config) error {
 			}
 			return descriptions[value]
 		},
+	)
+	if err != nil {
+		return err
 	}
-	return survey.AskOne(prompt, &cfg.MailServer)
+	cfg.MailServer = val
+	return nil
 }
 
-func askWebmail(cfg *config.Config) error {
-	prompt := &survey.Select{
-		Message: "Webmail component:",
-		Options: []string{"none", "roundcube", "snappymail"},
-		Default: cfg.Webmail,
-		Description: func(value string, index int) string {
+func (f *Flow) askWebmail(cfg *config.Config) error {
+	val, err := f.prompter.Select(
+		"Webmail component:",
+		[]string{"none", "roundcube", "snappymail"},
+		cfg.Webmail,
+		func(value string, index int) string {
 			descriptions := map[string]string{
 				"none":       "No webmail (IMAP only)",
 				"roundcube":  "Traditional, feature-rich, PHP-based",
@@ -305,17 +419,21 @@ func askWebmail(cfg *config.Config) error {
 			}
 			return descriptions[value]
 		},
+	)
+	if err != nil {
+		return err
 	}
-	return survey.AskOne(prompt, &cfg.Webmail)
+	cfg.Webmail = val
+	return nil
 }
 
-func askCalendar(cfg *config.Config) error {
+func (f *Flow) askCalendar(cfg *config.Config) error {
 	options := calendarOptions(cfg)
-	prompt := &survey.Select{
-		Message: "Calendar/Contacts component:",
-		Options: options,
-		Default: cfg.Calendar,
-		Description: func(value string, index int) string {
+	val, err := f.prompter.Select(
+		"Calendar/Contacts component:",
+		options,
+		cfg.Calendar,
+		func(value string, index int) string {
 			descriptions := map[string]string{
 				"none":     "No calendar/contacts",
 				"radicale": "Standalone CalDAV/CardDAV server",
@@ -323,8 +441,12 @@ func askCalendar(cfg *config.Config) error {
 			}
 			return descriptions[value]
 		},
+	)
+	if err != nil {
+		return err
 	}
-	return survey.AskOne(prompt, &cfg.Calendar)
+	cfg.Calendar = val
+	return nil
 }
 
 func calendarOptions(cfg *config.Config) []string {
@@ -338,40 +460,47 @@ func calendarOptions(cfg *config.Config) []string {
 	return []string{"none", "radicale"}
 }
 
-func askTransport(cfg *config.Config) error {
-	prompt := &survey.Select{
-		Message: "Transport layer:",
-		Options: []string{"wireguard", "mtls"},
-		Default: cfg.Transport,
-		Description: func(value string, index int) string {
+func (f *Flow) askTransport(cfg *config.Config) error {
+	val, err := f.prompter.Select(
+		"Transport layer:",
+		[]string{"wireguard", "mtls"},
+		cfg.Transport,
+		func(value string, index int) string {
 			descriptions := map[string]string{
 				"wireguard": "WireGuard VPN (recommended, simpler NAT traversal)",
 				"mtls":      "Mutual TLS (for restrictive networks)",
 			}
 			return descriptions[value]
 		},
+	)
+	if err != nil {
+		return err
 	}
-	return survey.AskOne(prompt, &cfg.Transport)
+	cfg.Transport = val
+	return nil
 }
 
-func askQueueEnabled(cfg *config.Config) error {
-	prompt := &survey.Confirm{
-		Message: "Enable message queuing (for offline relay)?",
-		Default: cfg.QueueEnabled,
+func (f *Flow) askQueueEnabled(cfg *config.Config) error {
+	val, err := f.prompter.Confirm("Enable message queuing (for offline relay)?", cfg.QueueEnabled)
+	if err != nil {
+		return err
 	}
-	return survey.AskOne(prompt, &cfg.QueueEnabled)
+	cfg.QueueEnabled = val
+	return nil
 }
 
-func askStrictMode(cfg *config.Config) error {
-	prompt := &survey.Confirm{
-		Message: "Enable TLS strict mode?",
-		Default: cfg.StrictMode,
+func (f *Flow) askStrictMode(cfg *config.Config) error {
+	val, err := f.prompter.Confirm("Enable TLS strict mode?", cfg.StrictMode)
+	if err != nil {
+		return err
 	}
-	return survey.AskOne(prompt, &cfg.StrictMode)
+	cfg.StrictMode = val
+	return nil
 }
 
 func displaySummary(cfg *config.Config) {
-	data := [][]string{
+	tableData := pterm.TableData{
+		{"Setting", "Value"},
 		{"Mail Domain", cfg.MailDomain},
 		{"Relay Hostname", cfg.RelayHostname},
 		{"Admin Email", cfg.AdminEmail},
@@ -383,7 +512,5 @@ func displaySummary(cfg *config.Config) {
 		{"TLS Strict Mode", fmt.Sprintf("%v", cfg.StrictMode)},
 	}
 
-	pterm.DefaultTable.WithHasHeader().WithData(pterm.TableData{
-		{"Setting", "Value"},
-	}).WithData(data).Render()
+	_ = pterm.DefaultTable.WithHasHeader().WithData(tableData).Render()
 }

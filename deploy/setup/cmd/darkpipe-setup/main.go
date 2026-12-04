@@ -44,5 +44,8 @@ func main() {
 }
 
 func runSetup(cmd *cobra.Command, args []string) {
-	setupwizard.NewFlow().Run()
+	if err := setupwizard.NewFlow().Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 }
