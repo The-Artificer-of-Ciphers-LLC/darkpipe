@@ -41,7 +41,7 @@ body:
       placeholder: |
         - OS: Ubuntu 24.04
         - Runtime: Docker 27.x / Podman 5.3
-        - DarkPipe version: v1.1.2
+        - DarkPipe version: v1.2.0
         - Mail server: stalwart
     validations:
       required: true
