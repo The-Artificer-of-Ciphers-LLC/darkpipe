@@ -96,7 +96,7 @@ New IP addresses have no sending reputation. Receiving mail servers treat mail f
 See [docs/vps-providers.md](vps-providers.md) for full compatibility matrix.
 
 **Recommended providers:**
-- **Hetzner** (best price/performance, EU-based, SMTP-friendly)
+- **Hetzner** (best price/performance, EU-based; port 25 on request once the account is a month old and the first invoice is paid, per the [Hetzner Cloud FAQ](https://docs.hetzner.com/cloud/servers/faq/))
 - **Vultr** (port 25 after account verification, multiple regions)
 - **OVH** (SMTP-friendly, good EU presence)
 
@@ -105,7 +105,7 @@ See [docs/vps-providers.md](vps-providers.md) for full compatibility matrix.
 - **Google Cloud** (blocks port 25, no exceptions)
 - **AWS EC2** (port 25 throttled by default, requires support ticket)
 
-**Key requirement:** Port 25 must be open for SMTP. Many providers block it to prevent spam. Check provider documentation before purchasing.
+**Key requirement:** Port 25 must be open for SMTP. Many providers block it on new accounts to prevent spam, and unblocking can take from a day to several weeks. Check provider documentation before purchasing, and request port 25 before you start setup.
 
 ### Can I run everything on one server?
 
