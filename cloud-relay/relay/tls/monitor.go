@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/darkpipe/darkpipe/cloud-relay/relay/logutil"
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/notify"
+	"github.com/darkpipe/darkpipe/internal/privacy"
 )
 
 // TLSMonitor monitors Postfix logs for TLS connection quality and emits notifications.
@@ -132,7 +132,7 @@ func (m *TLSMonitor) sendEvent(ctx context.Context, eventType, message, line str
 }
 
 func redactLogLine(line string) string {
-	return emailExtractPattern.ReplaceAllStringFunc(line, logutil.RedactEmail)
+	return emailExtractPattern.ReplaceAllStringFunc(line, privacy.RedactEmail)
 }
 
 // extractDomain attempts to extract the domain from a Postfix log line.

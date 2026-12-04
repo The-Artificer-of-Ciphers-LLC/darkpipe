@@ -47,11 +47,12 @@ type QueuedMessage struct {
 
 // QueueConfig holds configuration for the message queue.
 type QueueConfig struct {
-	KeyPath       string // Path to age identity file
-	MaxRAMBytes   int64  // Maximum RAM usage (default 200MB)
-	MaxMessages   int    // Maximum number of messages (default 10000)
-	TTLHours      int    // Time-to-live in hours (default 168 = 7 days)
-	SnapshotPath  string // Path for queue metadata snapshots
+	KeyPath      string      // Path to age identity file
+	MaxRAMBytes  int64       // Maximum RAM usage (default 200MB)
+	MaxMessages  int         // Maximum number of messages (default 10000)
+	TTLHours     int         // Time-to-live in hours (default 168 = 7 days)
+	SnapshotPath string      // Path for queue metadata snapshots
+	Overflow     ObjectStore // Optional S3-compatible overflow storage
 }
 
 // MessageQueue manages an encrypted in-memory message queue.
@@ -103,27 +104,10 @@ func NewMessageQueue(cfg QueueConfig) (*MessageQueue, error) {
 		snapshotPath:    cfg.SnapshotPath,
 		maxMessages:     maxMessages,
 		ttlHours:        ttlHours,
+		overflow:        cfg.Overflow,
 	}
 
 	return q, nil
-}
-
-// SetOverflow injects overflow storage into the queue.
-// Must be called before Enqueue if overflow is needed.
-func (q *MessageQueue) SetOverflow(overflow *OverflowStorage) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if overflow == nil {
-		q.overflow = nil
-		return
-	}
-	q.overflow = overflow
-}
-
-func (q *MessageQueue) setOverflowStore(overflow ObjectStore) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.overflow = overflow
 }
 
 // Enqueue adds a message to the queue with encryption.
@@ -201,7 +185,7 @@ func (q *MessageQueue) Enqueue(ctx context.Context, from string, to []string, da
 
 // Dequeue removes a message from the queue, decrypts it, and returns the plaintext.
 // If the message is in overflow storage, it retrieves it from S3 first.
-func (q *MessageQueue) Dequeue(id string) (*QueuedMessage, []byte, error) {
+func (q *MessageQueue) Dequeue(ctx context.Context, id string) (*QueuedMessage, []byte, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
@@ -219,7 +203,7 @@ func (q *MessageQueue) Dequeue(id string) (*QueuedMessage, []byte, error) {
 		}
 
 		var err error
-		encryptedData, err = q.overflow.Download(context.Background(), msg.OverflowKey)
+		encryptedData, err = q.overflow.Download(ctx, msg.OverflowKey)
 		if err != nil {
 			return nil, nil, fmt.Errorf("download from overflow: %w", err)
 		}
@@ -276,7 +260,7 @@ func (q *MessageQueue) RAMUsage() int64 {
 
 // PurgeExpired removes messages older than the TTL.
 // Returns the number of messages purged.
-func (q *MessageQueue) PurgeExpired() int {
+func (q *MessageQueue) PurgeExpired(ctx context.Context) int {
 	q.mu.Lock()
 	expireTime := time.Now().Add(-time.Duration(q.ttlHours) * time.Hour)
 	purged := 0
@@ -305,7 +289,7 @@ func (q *MessageQueue) PurgeExpired() int {
 
 	if overflow != nil {
 		for _, key := range overflowKeys {
-			if err := overflow.Delete(context.Background(), key); err != nil {
+			if err := overflow.Delete(ctx, key); err != nil {
 				log.Printf("WARNING: Failed to delete expired overflow message %s: %v", key, err)
 			}
 		}

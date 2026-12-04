@@ -8,42 +8,30 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 )
 
-// mockForwarder implements the Forwarder interface for testing.
-type mockForwarder struct {
+// mockDeliver records delivery calls for testing.
+type mockDeliver struct {
 	mu           sync.Mutex
 	forwardCalls int
 	forwardError error
 }
 
-func (m *mockForwarder) Forward(ctx context.Context, from string, to []string, data io.Reader) error {
+func (m *mockDeliver) deliver(ctx context.Context, from string, to []string, body []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.forwardCalls++
 	return m.forwardError
 }
 
-func (m *mockForwarder) Close() error {
-	return nil
-}
-
-func (m *mockForwarder) getCallCount() int {
+func (m *mockDeliver) getCallCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.forwardCalls
-}
-
-func (m *mockForwarder) reset() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.forwardCalls = 0
-	m.forwardError = nil
 }
 
 func TestProcessQueue_DeliversWhenOnline(t *testing.T) {
@@ -71,11 +59,11 @@ func TestProcessQueue_DeliversWhenOnline(t *testing.T) {
 		}
 	}
 
-	// Create mock forwarder (succeeds)
-	mock := &mockForwarder{}
+	// Create mock deliver (succeeds)
+	mock := &mockDeliver{}
 
 	// Process queue
-	q.processQueue(ctx, mock)
+	q.processQueue(ctx, mock.deliver)
 
 	// All 3 messages should be delivered
 	if mock.getCallCount() != 3 {
@@ -113,13 +101,13 @@ func TestProcessQueue_StopsOnFailure(t *testing.T) {
 		}
 	}
 
-	// Create mock forwarder that fails
-	mock := &mockForwarder{
+	// Create mock deliver that fails
+	mock := &mockDeliver{
 		forwardError: errors.New("transport offline"),
 	}
 
 	// Process queue
-	q.processQueue(ctx, mock)
+	q.processQueue(ctx, mock.deliver)
 
 	// Should have attempted to deliver first message only (stopped on failure)
 	callCount := mock.getCallCount()
@@ -159,11 +147,11 @@ func TestProcessQueue_RateLimit(t *testing.T) {
 		}
 	}
 
-	// Create mock forwarder (succeeds)
-	mock := &mockForwarder{}
+	// Create mock deliver (succeeds)
+	mock := &mockDeliver{}
 
 	// Process queue once
-	q.processQueue(ctx, mock)
+	q.processQueue(ctx, mock.deliver)
 
 	// Should process at most 10 messages (rate limit)
 	if mock.getCallCount() > 10 {
@@ -207,11 +195,11 @@ func TestProcessQueue_PurgesExpired(t *testing.T) {
 	}
 	q.mu.Unlock()
 
-	// Create mock forwarder
-	mock := &mockForwarder{}
+	// Create mock deliver
+	mock := &mockDeliver{}
 
 	// Process queue (should purge expired first)
-	q.processQueue(ctx, mock)
+	q.processQueue(ctx, mock.deliver)
 
 	// Queue should be empty (message expired and purged)
 	if q.Len() != 0 {
@@ -240,14 +228,14 @@ func TestStartProcessor_ContextCancellation(t *testing.T) {
 	}
 	defer q.Close()
 
-	mock := &mockForwarder{}
+	mock := &mockDeliver{}
 
 	// Start processor with cancelable context
 	ctx, cancel := context.WithCancel(context.Background())
 
 	processorDone := make(chan struct{})
 	go func() {
-		q.StartProcessor(ctx, mock, 100*time.Millisecond)
+		q.StartProcessor(ctx, mock.deliver, 100*time.Millisecond)
 		close(processorDone)
 	}()
 
@@ -289,11 +277,11 @@ func TestProcessSingle(t *testing.T) {
 		t.Fatalf("Enqueue() error: %v", err)
 	}
 
-	// Create mock forwarder (succeeds)
-	mock := &mockForwarder{}
+	// Create mock deliver (succeeds)
+	mock := &mockDeliver{}
 
 	// Process single message
-	if err := q.processSingle(ctx, mock, "<single@example.com>"); err != nil {
+	if err := q.processSingle(ctx, mock.deliver, "<single@example.com>"); err != nil {
 		t.Fatalf("processSingle() error: %v", err)
 	}
 
@@ -337,8 +325,8 @@ func TestProcessQueue_SkipsCorruptedHead(t *testing.T) {
 	q.messages["<corrupt-head@example.com>"].EncryptedData[0] ^= 0xFF
 	q.mu.Unlock()
 
-	mock := &mockForwarder{}
-	q.processQueue(ctx, mock)
+	mock := &mockDeliver{}
+	q.processQueue(ctx, mock.deliver)
 
 	// Corrupted head should be quarantined/removed and healthy tail delivered
 	if mock.getCallCount() != 1 {
