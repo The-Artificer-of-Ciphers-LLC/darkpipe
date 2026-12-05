@@ -336,7 +336,7 @@ func radicaleService(cfg *config.Config) *ComposeService {
 // It asks the milter proxy (11332) and the normal worker (11333) for /ping;
 // both answer "pong". A bare connect to 11332 would log a milter error.
 // "$$" is how a compose file spells a literal "$".
-const rspamdHealthcheck = `for p in 11332 11333; do exec 3<>/dev/tcp/127.0.0.1/$$p && printf 'GET /ping HTTP/1.0\r\n\r\n' >&3 && grep -q pong <&3 || exit 1; done`
+const rspamdHealthcheck = `bash -c 'for p in 11332 11333; do exec 3<>/dev/tcp/127.0.0.1/$$p && printf "GET /ping HTTP/1.0\r\n\r\n" >&3 && grep -q pong <&3 || exit 1; done'`
 
 // rspamdService returns the Rspamd spam filter service configuration
 func rspamdService() *ComposeService {
@@ -370,7 +370,7 @@ func rspamdService() *ComposeService {
 		},
 		HealthCheck: &ComposeHealthCheck{
 			// The Rspamd image has no nc; see rspamdHealthcheck.
-			Test:     []string{"CMD", "bash", "-c", rspamdHealthcheck},
+			Test:     []string{"CMD-SHELL", rspamdHealthcheck},
 			Interval: "30s",
 			Timeout:  "10s",
 			Retries:  3,
