@@ -329,7 +329,10 @@ services:
         limits:
           memory: 256M
     healthcheck:
-      test: ["CMD", "nc", "-z", "localhost", "11332"]
+      # The Rspamd image has no nc, so use bash's /dev/tcp to ask both the
+      # milter proxy (11332) and the normal worker (11333, the HTTP API) for
+      # /ping. Both answer "pong"; a bare connect would log a milter error.
+      test: ["CMD-SHELL", 'bash -c ''for p in 11332 11333; do exec 3<>/dev/tcp/127.0.0.1/$$p && printf "GET /ping HTTP/1.0\r\n\r\n" >&3 && grep -q pong <&3 || exit 1; done''']
       interval: 30s
       timeout: 10s
       retries: 3
