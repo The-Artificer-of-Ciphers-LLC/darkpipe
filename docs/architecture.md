@@ -11,7 +11,7 @@ Self-hosted email has a fundamental tension:
 
 Projects like Mail-in-a-Box and Mailu solve deliverability by giving you everything on a VPS — which means your mail is stored on someone else's hardware. DarkPipe resolves the tension by splitting the two roles:
 
-- The **cloud relay** (VPS) handles everything internet-facing: receiving on port 25, sending outbound, TLS, DNS authentication. It is a *pass-through* — mail is not stored there.
+- The **cloud relay** (VPS) handles everything internet-facing: receiving on port 25, sending outbound, TLS, DNS authentication. It is a *pass-through* — it keeps no mailbox, and holds mail only in an optional encrypted in-memory queue while the home device is offline.
 - The **home device** (your hardware) stores mail and serves it: the mail server, webmail, groupware, spam filtering, onboarding, monitoring.
 
 The two are joined by an encrypted transport (WireGuard or mTLS). The security implications of this split — and its limits — are analyzed in the [security model](security.md).
@@ -62,7 +62,7 @@ Key asymmetry: **there is no reverse proxy on the home device.** TLS for `mail.e
 The relay is deliberately ephemeral:
 
 - **Ephemeral verification** — a background check (every 60 s by default) confirms no mail persists on disk after forwarding.
-- **Offline queue** — when the home device is unreachable, the daemon encrypts the message with `age` (ML-KEM-768+X25519 hybrid) and queues it in RAM (200 MiB / 10,000 message caps), spilling to S3-compatible storage when full, and purges after 7 days. See [configuration](configuration.md#s3-overflow).
+- **Offline queue** (optional, on by default; `RELAY_QUEUE_ENABLED=false` bounces instead) — when the home device is unreachable, the daemon encrypts the message with `age` (ML-KEM-768+X25519 hybrid) and queues it in RAM (200 MiB / 10,000 message caps), spilling to S3-compatible storage when full if overflow is enabled, and purges after 7 days. See [configuration](configuration.md#s3-overflow).
 - **PII-safe logs** — addresses are redacted by default; `RELAY_DEBUG` opts into full PII.
 - **Memory budget** — 256 MB cap, sized for a $3–6/month VPS.
 

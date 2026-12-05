@@ -11,14 +11,14 @@ This document provides a concise overview of DarkPipe's security model, threat m
 
 DarkPipe's core security promise is simple: **your mailbox lives only on hardware you control.**
 
-The cloud relay is intentionally designed as a pass-through gateway. Mail arrives, is immediately forwarded to your home device, and is not persisted on the cloud relay's disk, except in the encrypted offline queue while your home device is unreachable (see [Offline Queue Encryption](#offline-queue-encryption)). The relay does handle mail in transit, so a compromised relay can read mail passing through it; see the threat model below. This architectural decision eliminates an entire class of security concerns related to third-party mail storage.
+The cloud relay is intentionally designed as a pass-through gateway. Mail arrives, is immediately forwarded to your home device, and is not kept on the cloud relay. The one exception is the optional encrypted offline queue, on by default, which holds mail in memory while your home device is unreachable (see [Offline Queue Encryption](#offline-queue-encryption)); set `RELAY_QUEUE_ENABLED=false` and the relay holds no mail at all. The relay does handle mail in transit, so a compromised relay can read mail passing through it; see the threat model below. This architectural decision eliminates an entire class of security concerns related to third-party mail storage.
 
 ### Core Principles
 
 1. **No persistent mail storage on cloud relay**
    - Mail is relayed immediately to home device
    - Ephemeral storage verification runs every 60 seconds
-   - Offline queue is encrypted at rest (see Offline Queue section)
+   - Optional offline queue (on by default) holds mail encrypted, in memory (see Offline Queue section)
 
 2. **Encrypted transport at all times**
    - Internet to cloud: TLS (Let's Encrypt certificates)
@@ -234,7 +234,7 @@ Two paths, both encrypted, but reaching different machines:
 
 ### Offline Queue Encryption
 
-When the home device is offline, the cloud relay queues mail encrypted on local disk or S3-compatible storage.
+When the home device is offline, the cloud relay queues mail encrypted in memory, or in S3-compatible storage if overflow is enabled. The queue is on by default and optional: set `RELAY_QUEUE_ENABLED=false` and the relay bounces mail instead of holding it. Message content is never written to the relay's disk; when the relay shuts down it writes only queue metadata (envelope sender, recipients, size) to `RELAY_QUEUE_SNAPSHOT_PATH`.
 
 **Encryption:** `age` (`filippo.io/age v1.3.2`) with post-quantum hybrid **ML-KEM-768 + X25519** recipient key (`AGE-SECRET-KEY-PQ-1...`); legacy X25519 key files remain readable during queue drain with a rotation warning
 
@@ -242,7 +242,7 @@ When the home device is offline, the cloud relay queues mail encrypted on local 
 1. Mail arrives at cloud relay
 2. Home device is unreachable
 3. Mail encrypted with `age` using the ML-KEM-768 + X25519 hybrid recipient public key
-4. Encrypted message written to disk (or S3 if overflow enabled)
+4. Encrypted message held in memory (or in S3 if overflow is enabled)
 5. Original plaintext mail deleted from Postfix queue
 6. When home device reconnects, encrypted message is decrypted and delivered
 7. Encrypted message deleted after successful delivery
@@ -254,7 +254,7 @@ When the home device is offline, the cloud relay queues mail encrypted on local 
 - Keys never transmitted (generated locally on cloud relay)
 
 **Security Properties:**
-- Encrypted messages are safe to store on disk or S3
+- Encrypted messages are safe to hold in memory or S3
 - Post-quantum hybrid encryption (NIST FIPS 203 ML-KEM-768 + X25519) protects queued mail against Harvest-Now, Decrypt-Later attacks
 - No key escrow (only cloud relay can decrypt)
 
@@ -379,12 +379,12 @@ DarkPipe is designed to protect against specific threats. Understanding what Dar
 
 **2. Mass surveillance of stored mail**
 - Intelligence agencies or attackers targeting mail storage at providers
-- DarkPipe separates relay from storage - no mail stored on cloud relay
+- DarkPipe separates relay from storage - no mailbox on cloud relay
 - Attackers must target individual home devices (not scalable for mass surveillance)
 
 **3. Third-party data breaches of mail storage**
 - Data breaches at email providers expose millions of mailboxes
-- DarkPipe: no mail stored on cloud relay means no mail to breach
+- DarkPipe: no mailbox on cloud relay means no mailbox to breach
 - Your mail is only vulnerable if your home device is compromised (under your control)
 
 **4. Unauthorized access to historical email**

@@ -6,7 +6,7 @@ Common questions about DarkPipe, self-hosted email, setup, security, and operati
 
 ### What is DarkPipe?
 
-DarkPipe is a complete self-hosted email infrastructure that separates internet-facing mail services (running on a VPS) from persistent mail storage (running on hardware you control at home). Mail arrives at the cloud relay, is immediately forwarded over an encrypted tunnel to your home device, and is not kept on the cloud relay. The one exception is an encrypted queue that holds mail while your home device is offline (see [What happens if my home device is offline?](#what-happens-if-my-home-device-is-offline)). This gives you the privacy of self-hosted email without the deliverability challenges of running SMTP directly from a residential IP.
+DarkPipe is a complete self-hosted email infrastructure that separates internet-facing mail services (running on a VPS) from persistent mail storage (running on hardware you control at home). Mail arrives at the cloud relay, is immediately forwarded over an encrypted tunnel to your home device, and is not kept on the cloud relay. The one exception is an optional encrypted queue, on by default, that holds mail in memory while your home device is offline (see [What happens if my home device is offline?](#what-happens-if-my-home-device-is-offline)). This gives you the privacy of self-hosted email without the deliverability challenges of running SMTP directly from a residential IP.
 
 ### Why not just use Gmail / Outlook / ProtonMail?
 
@@ -26,7 +26,7 @@ Those are excellent projects, but they run everything on a single server (typica
 - If the VPS provider has a data breach, your mail is exposed
 - VPS providers can be compelled to hand over data
 
-**DarkPipe's key difference:** Split architecture. The cloud relay is a pass-through gateway with no persistent storage. Your mail lives only on your home device, which you physically control.
+**DarkPipe's key difference:** Split architecture. The cloud relay is a pass-through gateway with no mailbox. By default it holds mail in an encrypted in-memory queue while your home device is offline; turn the queue off and it holds no mail at all. Your mail lives only on your home device, which you physically control.
 
 **Similarity:** Like those projects, DarkPipe automates the hard parts of email (DNS, TLS, deliverability).
 
@@ -297,22 +297,22 @@ See [Post-Quantum Security](post-quantum-security.md) for the full posture and r
 
 ### What happens if my home device is offline?
 
-**Cloud relay queues mail encrypted until your home device reconnects.**
+**By default, the cloud relay queues mail encrypted until your home device reconnects. The queue is optional.**
 
 **Offline queue behavior (configurable):**
-- Default: Queue mail encrypted on cloud relay disk (or S3 overflow if enabled)
-- Alternative: Bounce mail immediately if home device is unreachable
+- Default (`RELAY_QUEUE_ENABLED=true`): Queue mail encrypted in the relay's memory (or in S3 overflow, if you enable it)
+- Queue off (`RELAY_QUEUE_ENABLED=false`): The relay holds no mail at all and bounces mail while your home device is unreachable
 
 **How it works:**
 1. Cloud relay detects home device is offline
 2. Mail encrypted with `age` (`filippo.io/age`) using the relay's ML-KEM-768+X25519 hybrid public key
-3. Encrypted mail stored on disk or S3-compatible storage
+3. Encrypted mail held in memory, or in S3-compatible storage if overflow is enabled
 4. When home device reconnects, queue drains automatically
 5. Encrypted mail deleted after successful delivery
 
 **Queue timeout:** Default 7 days (configurable). After timeout, mail is bounced.
 
-**S3 overflow:** If local queue exceeds threshold (default 100MB), overflow to S3-compatible storage (Storj, AWS S3, MinIO).
+**S3 overflow (optional, off by default):** If the in-memory queue reaches its cap (default 200 MiB or 10,000 messages), overflow to S3-compatible storage (Storj, AWS S3, MinIO).
 
 **Recommendation:** Configure S3 overflow for reliability if your home device has frequent outages.
 
@@ -345,7 +345,7 @@ Depends on your mail server:
 
 ### How do I back up my mail?
 
-**Back up the mail data directory on your home device.** Cloud relay has no mail to back up.
+**Back up the mail data directory on your home device.** Cloud relay has no mailbox to back up.
 
 **Backup locations:**
 - Stalwart: `/var/lib/docker/volumes/mail-data/` (or wherever Docker volumes are stored)

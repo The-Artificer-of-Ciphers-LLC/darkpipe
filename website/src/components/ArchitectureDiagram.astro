@@ -2,7 +2,7 @@
 // Architecture diagram: Internet → Cloud Relay → Encrypted Tunnel → Home Device
 ---
 
-<div class="relative mx-auto max-w-4xl" role="img" aria-label="DarkPipe architecture: Internet traffic reaches the Cloud Relay on a VPS, travels through an encrypted WireGuard or mTLS tunnel, and arrives at the Home Device where your mail server, webmail, and calendar run on your hardware. The cloud relay keeps no mailbox; it holds mail only in an encrypted queue while the home device is offline.">
+<div class="relative mx-auto max-w-4xl" role="img" aria-label="DarkPipe architecture: Internet traffic reaches the Cloud Relay on a VPS, travels through an encrypted WireGuard or mTLS tunnel, and arrives at the Home Device where your mail server, webmail, and calendar run on your hardware. The cloud relay keeps no mailbox; by default it holds mail in an optional encrypted in-memory queue while the home device is offline.">
   <!-- Diagram container -->
   <div class="rounded-2xl border border-slate-mid/50 bg-abyss/80 p-6 shadow-2xl backdrop-blur-sm md:p-10">
     <!-- Title -->
