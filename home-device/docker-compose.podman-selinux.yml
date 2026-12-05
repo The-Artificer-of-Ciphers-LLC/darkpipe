@@ -19,9 +19,12 @@ services:
   maddy:
     profiles: ["maddy"]
     volumes:
-      - ./maddy/maddy.conf:/data/maddy.conf:ro,z
+      - ./maddy/maddy.conf:/etc/maddy-defaults/maddy.conf:ro,z
+      - ./maddy/aliases:/etc/maddy-defaults/aliases:ro,z
       - ./maddy/setup-users.sh:/data/setup-users.sh:ro,z
       - mail-data:/data
+      - profile-data:/etc/darkpipe-app-passwords:ro
+      - ./spam-filter/rspamd/dkim-keys:/etc/darkpipe-dkim:ro,z
 
   postfix-dovecot:
     profiles: ["postfix-dovecot"]

@@ -306,10 +306,10 @@ func TestMaddyStorePasswdFileSync(t *testing.T) {
 		t.Fatalf("read maddy-app-passwords: %v", err)
 	}
 	content := string(data)
-	if !strings.Contains(content, "alice@example.com:{BCRYPT}"+ap1.HashedPassword+"\n") {
+	if !strings.Contains(content, "alice@example.com:bcrypt:"+ap1.HashedPassword+"\n") {
 		t.Fatalf("missing alice entry in maddy-app-passwords: %q", content)
 	}
-	if !strings.Contains(content, "bob@example.org:{BCRYPT}"+ap2.HashedPassword+"\n") {
+	if !strings.Contains(content, "bob@example.org:bcrypt:"+ap2.HashedPassword+"\n") {
 		t.Fatalf("missing bob entry in maddy-app-passwords: %q", content)
 	}
 
@@ -329,7 +329,7 @@ func TestMaddyStorePasswdFileSync(t *testing.T) {
 	if strings.Contains(after, "alice@example.com") {
 		t.Fatalf("revoked alice entry still present in maddy-app-passwords: %q", after)
 	}
-	if !strings.Contains(after, "bob@example.org:{BCRYPT}"+ap2.HashedPassword+"\n") {
+	if !strings.Contains(after, "bob@example.org:bcrypt:"+ap2.HashedPassword+"\n") {
 		t.Fatalf("bob entry unexpectedly removed from maddy-app-passwords: %q", after)
 	}
 }

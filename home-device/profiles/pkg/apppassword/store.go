@@ -51,7 +51,9 @@ func Open(cfg Config) (Store, error) {
 	case "dovecot", "postfix-dovecot":
 		return newFileStore(cfg.StorePath, "dovecot-app-passwords", "{BLF-CRYPT}"), nil
 	case "maddy":
-		return newFileStore(cfg.StorePath, "maddy-app-passwords", "{BCRYPT}"), nil
+		// Maddy's auth.pass_table wants "<algorithm>:<hash>" and refuses
+		// Dovecot-style "{SCHEME}" prefixes with "no hash tag".
+		return newFileStore(cfg.StorePath, "maddy-app-passwords", "bcrypt:"), nil
 	case "stalwart":
 		return NewStalwartStoreWithConfig(cfg.Stalwart), nil
 	default:
@@ -59,7 +61,8 @@ func Open(cfg Config) (Store, error) {
 	}
 }
 
-// writePasswdFile atomically writes an auth password file in `email:{SCHEME}hash` format.
+// writePasswdFile atomically writes an auth password file in `email:<scheme>hash` format,
+// where scheme is "{BLF-CRYPT}" for Dovecot or "bcrypt:" for Maddy.
 func writePasswdFile(path, scheme string, passwords []AppPassword) error {
 	var b strings.Builder
 	for _, pw := range passwords {
