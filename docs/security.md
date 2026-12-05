@@ -316,7 +316,7 @@ example.com. IN TXT "v=spf1 mx -all"
 
 **Key size:** 2048-bit RSA (industry standard)
 
-**Keys and selector:** `dns-setup` generates the key pair and publishes the DNS record; the private key must be copied to the home device as `home-device/spam-filter/rspamd/dkim-keys/<domain>.<selector>.key`, and `DKIM_SELECTOR` in `home-device/.env` must match the published selector. Selectors are time-based (`darkpipe-<year>q<quarter>`) to support automated quarterly rotation via `dns-setup --rotate-dkim`.
+**Keys and selector:** `dns-setup` generates the key pair and publishes the DNS record; the private key must be installed on the home device as `home-device/spam-filter/rspamd/dkim-keys/<domain>.<selector>.key`, mode 0600 and owned by the Rspamd container's user (`_rspamd`, uid 11333), as the [README Quick Start](../README.md#4-publish-dns-records) shows; and `DKIM_SELECTOR` in `home-device/.env` must match the published selector. Selectors are time-based (`darkpipe-<year>q<quarter>`) to support automated quarterly rotation via `dns-setup --rotate-dkim`.
 
 **Record example:**
 ```
