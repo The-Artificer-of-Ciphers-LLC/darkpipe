@@ -364,6 +364,7 @@ DarkPipe uses Rspamd for spam filtering with greylisting.
 **Configuration:**
 - Default thresholds: reject score 15+, greylist score 6-15, allow score < 6
 - Customize via home-device/spam-filter/rspamd/local.d/
+- Rspamd's scanner, milter proxy and controller refuse file-path message inputs (`allow_file_and_shm_inputs = false`), so another container on the Docker network can't make Rspamd read the DKIM private key or other files
 - Web UI for statistics and management (port 11334)
 
 ## Threat Model
