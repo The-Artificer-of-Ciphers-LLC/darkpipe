@@ -23,6 +23,7 @@ type ComposeService struct {
 	SecurityOpt   []string               `yaml:"security_opt,omitempty"`
 	CapDrop       []string               `yaml:"cap_drop,omitempty"`
 	CapAdd        []string               `yaml:"cap_add,omitempty"`
+	GroupAdd      []string               `yaml:"group_add,omitempty"`
 	ReadOnly      bool                   `yaml:"read_only,omitempty"`
 	Tmpfs         []string               `yaml:"tmpfs,omitempty"`
 	Command       []string               `yaml:"command,omitempty"`

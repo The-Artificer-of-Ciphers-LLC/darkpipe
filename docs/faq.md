@@ -329,9 +329,8 @@ Depends on your mail server:
 - Add via web interface
 
 **Maddy:**
-- Edit `home-device/maddy/setup-users.sh`
-- Add line: `maddyctl creds create newuser@example.com`
-- Restart Maddy container: `docker compose restart maddy`
+- Create the login: `docker compose exec maddy maddy creds create newuser@example.com`
+- Create the mailbox: `docker compose exec maddy maddy imap-acct create newuser@example.com`
 
 **Postfix + Dovecot:**
 - Edit `home-device/postfix-dovecot/postfix/vmailbox` (add user)

@@ -91,15 +91,23 @@ services:
       - "25:25"    # SMTP inbound (from cloud relay)
       - "587:587"  # SMTP submission (from mail clients)
       - "993:993"  # IMAPS (from mail clients)
+    # The DKIM key is owned by _rspamd (uid/gid 11333), mode 0640. Maddy runs
+    # as root without CAP_DAC_OVERRIDE, so it reads the key through the group.
+    group_add:
+      - "11333"
     volumes:
       - ./maddy/maddy.conf:/etc/maddy-defaults/maddy.conf:ro
       - ./maddy/aliases:/etc/maddy-defaults/aliases:ro
       - ./maddy/setup-users.sh:/data/setup-users.sh:ro
       - mail-data:/data
       - profile-data:/etc/darkpipe-app-passwords:ro
+      # DKIM private keys shared with Rspamd, for signing outbound mail
+      - ./spam-filter/rspamd/dkim-keys:/etc/darkpipe-dkim:ro
     environment:
       - MAIL_DOMAIN=${MAIL_DOMAIN:-example.com}
       - MAIL_HOSTNAME=${MAIL_HOSTNAME:-mail.example.com}
+      # Must match the selector published by dns-setup (same as Rspamd's)
+      - DKIM_SELECTOR=${DKIM_SELECTOR:-darkpipe}
     networks:
       - darkpipe
     deploy:
