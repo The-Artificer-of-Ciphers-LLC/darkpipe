@@ -69,7 +69,7 @@ jobs:
               ;;
             MERGE:*)
               TARGET_URL="${PR_URL#MERGE:}"
-              echo "Enabling squash auto-merge for ${TARGET_URL}"
-              gh pr merge --auto --squash "$TARGET_URL" || gh pr merge --squash "$TARGET_URL"
+              echo "Queueing auto-merge for ${TARGET_URL}"
+              gh pr merge --auto "$TARGET_URL" || gh pr merge "$TARGET_URL" || gh pr merge --auto --squash "$TARGET_URL" || gh pr merge --squash "$TARGET_URL"
               ;;
           esac

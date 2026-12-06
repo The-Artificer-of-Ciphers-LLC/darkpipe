@@ -45,8 +45,12 @@ secrets/
 .gitlab-ci.yml
 .travis.yml
 
-# Deployment
-deploy/
+# Deployment (retain deploy/setup go.mod/go.sum so root go.work resolves in container builds)
+deploy/*
+!deploy/setup/
+deploy/setup/*
+!deploy/setup/go.mod
+!deploy/setup/go.sum
 
 # Tests
 tests/

@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -34,19 +37,25 @@ jobs:
             echo "containers=true" >> "$GITHUB_OUTPUT"
             echo "website=true" >> "$GITHUB_OUTPUT"
             exit 0
+          elif [ "${{ github.event_name }}" = "merge_group" ]; then
+            BASE_SHA="${{ github.event.merge_group.base_sha }}"
+            HEAD_SHA="${{ github.event.merge_group.head_sha }}"
+          else
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            HEAD_SHA="${{ github.sha }}"
           fi
 
-          CHANGED=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}")
+          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
           echo "Changed files:"
           echo "$CHANGED"
 
-          if echo "$CHANGED" | grep -Eq '(\.go$|go\.mod$|go\.sum$|scripts/verify-log-redaction\.sh$|\.github/workflows/ci\.yml$)'; then
+          if echo "$CHANGED" | grep -Eq '(\.go$|go\.mod$|go\.sum$|go\.work$|scripts/verify-log-redaction\.sh$|\.github/workflows/ci\.yml$)'; then
             echo "go=true" >> "$GITHUB_OUTPUT"
           else
             echo "go=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if echo "$CHANGED" | grep -Eq '(^(cloud-relay|home-device|deploy|scripts)/|Dockerfile|docker-compose|\.github/workflows/ci\.yml$)'; then
+          if echo "$CHANGED" | grep -Eq '(^(cloud-relay|home-device|deploy|scripts)/|Dockerfile|docker-compose|go\.work$|\.dockerignore$|\.github/workflows/ci\.yml$)'; then
             echo "containers=true" >> "$GITHUB_OUTPUT"
           else
             echo "containers=false" >> "$GITHUB_OUTPUT"
