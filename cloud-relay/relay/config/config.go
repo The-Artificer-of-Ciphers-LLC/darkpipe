@@ -75,8 +75,8 @@ func LoadFromEnv() (*Config, error) {
 		QueueEnabled:      getEnvBool("RELAY_QUEUE_ENABLED", true),                                 // Enabled by default
 		QueueKeyPath:      getEnv("RELAY_QUEUE_KEY_PATH", "/data/queue-keys/identity"),         // Default path
 		QueueMaxRAMBytes:  getEnvInt64("RELAY_QUEUE_MAX_RAM", 200*1024*1024),                   // 200MB
-		QueueMaxMessages:  int(getEnvInt64("RELAY_QUEUE_MAX_MESSAGES", 10000)),                 // 10k messages
-		QueueTTLHours:     int(getEnvInt64("RELAY_QUEUE_TTL_HOURS", 168)),                      // 7 days
+		QueueMaxMessages:  getEnvInt("RELAY_QUEUE_MAX_MESSAGES", 10000),                        // 10k messages
+		QueueTTLHours:     getEnvInt("RELAY_QUEUE_TTL_HOURS", 168),                             // 7 days
 		QueueSnapshotPath: getEnv("RELAY_QUEUE_SNAPSHOT_PATH", "/data/queue-state/snapshot.json"), // Default path
 		RelayDebug:        getEnvBool("RELAY_DEBUG", false),
 		OverflowEnabled:   getEnvBool("RELAY_OVERFLOW_ENABLED", false),                         // Disabled by default (requires S3 credentials)
@@ -123,6 +123,18 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+func getEnvInt(key string, defaultValue int) int {
+	valueStr := os.Getenv(key)
+	if valueStr == "" {
+		return defaultValue
+	}
+	value, err := strconv.Atoi(valueStr)
+	if err != nil {
+		return defaultValue
+	}
+	return value
 }
 
 func getEnvInt64(key string, defaultValue int64) int64 {

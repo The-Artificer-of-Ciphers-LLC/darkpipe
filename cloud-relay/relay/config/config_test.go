@@ -439,3 +439,36 @@ func TestLoadFromEnv_EphemeralCheckIntervalInvalidFallsBackToDefault(t *testing.
 		})
 	}
 }
+
+func TestGetEnvInt_ParsesValidAndFallsBackOnInvalidOrOverflow(t *testing.T) {
+	t.Setenv("TEST_INT_VALID", "42")
+	if got := getEnvInt("TEST_INT_VALID", 10); got != 42 {
+		t.Errorf("getEnvInt(valid) = %d, want 42", got)
+	}
+
+	for _, val := range []string{"", "not-a-number", "99999999999999999999", "-99999999999999999999"} {
+		t.Run(val, func(t *testing.T) {
+			t.Setenv("TEST_INT_FALLBACK", val)
+			if got := getEnvInt("TEST_INT_FALLBACK", 123); got != 123 {
+				t.Errorf("getEnvInt(%q) = %d, want default 123", val, got)
+			}
+		})
+	}
+}
+
+func TestLoadFromEnv_QueueIntOverflowFallsBackToDefault(t *testing.T) {
+	t.Setenv("RELAY_HOME_ADDR", "10.8.0.2:25")
+	t.Setenv("RELAY_QUEUE_MAX_MESSAGES", "99999999999999999999")
+	t.Setenv("RELAY_QUEUE_TTL_HOURS", "99999999999999999999")
+
+	cfg, err := LoadFromEnv()
+	if err != nil {
+		t.Fatalf("LoadFromEnv: %v", err)
+	}
+	if cfg.QueueMaxMessages != 10000 {
+		t.Errorf("QueueMaxMessages = %d, want default 10000", cfg.QueueMaxMessages)
+	}
+	if cfg.QueueTTLHours != 168 {
+		t.Errorf("QueueTTLHours = %d, want default 168", cfg.QueueTTLHours)
+	}
+}
