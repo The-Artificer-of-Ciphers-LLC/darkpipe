@@ -66,12 +66,9 @@ if [ ! -f /data/tls/cert.pem ] || [ ! -f /data/tls/key.pem ]; then
   chmod 0644 /data/tls/cert.pem
 fi
 
-# Ensure aliases and accounts files exist in /data (not shadowed by volume mount)
+# Ensure the aliases file exists in /data (not shadowed by volume mount)
 if [ ! -f /data/aliases ] && [ -f /etc/maddy-defaults/aliases ]; then
   cp /etc/maddy-defaults/aliases /data/aliases
-fi
-if [ ! -f /data/accounts ]; then
-  touch /data/accounts
 fi
 
 # Render maddy.conf into writable tmpfs with parameterized local_domains

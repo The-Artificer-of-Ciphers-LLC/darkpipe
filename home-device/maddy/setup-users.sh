@@ -28,7 +28,7 @@ echo "==> Creating users"
 
 # Create alice@example.com (user on first domain)
 if ! maddy creds list | grep -q "alice@example.com"; then
-  echo "changeme" | maddy creds create --password alice@example.com
+  echo "changeme" | maddy creds create alice@example.com
   maddy imap-acct create alice@example.com
   echo "    Created: alice@example.com (password: changeme)"
 else
@@ -37,7 +37,7 @@ fi
 
 # Create bob@example.org (user on second domain)
 if ! maddy creds list | grep -q "bob@example.org"; then
-  echo "changeme" | maddy creds create --password bob@example.org
+  echo "changeme" | maddy creds create bob@example.org
   maddy imap-acct create bob@example.org
   echo "    Created: bob@example.org (password: changeme)"
 else

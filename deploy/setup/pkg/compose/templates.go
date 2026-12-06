@@ -128,17 +128,24 @@ func maddyService(cfg *config.Config) *ComposeService {
 		SecurityOpt:   []string{"no-new-privileges:true"},
 		CapDrop:       []string{"ALL"},
 		CapAdd:        []string{"NET_BIND_SERVICE"},
-		ReadOnly:      true,
-		Tmpfs:         []string{"/tmp", "/run"},
-		Ports:         []string{"25:25", "587:587", "993:993"},
+		// The DKIM key is owned by _rspamd (uid/gid 11333), mode 0640; Maddy
+		// runs as root without CAP_DAC_OVERRIDE and reads it through the group.
+		GroupAdd: []string{"11333"},
+		ReadOnly: true,
+		// /etc/maddy holds the config that entrypoint-wrapper.sh renders.
+		Tmpfs: []string{"/tmp", "/run", "/etc/maddy"},
+		Ports: []string{"25:25", "587:587", "993:993"},
 		Environment: map[string]string{
 			"MAIL_DOMAIN":   cfg.MailDomain,
 			"MAIL_HOSTNAME": "mail." + cfg.MailDomain,
+			"DKIM_SELECTOR": "${DKIM_SELECTOR:-darkpipe}",
 		},
 		Volumes: []string{
-			"./maddy/maddy.conf:/data/maddy.conf:ro",
+			"./maddy/maddy.conf:/etc/maddy-defaults/maddy.conf:ro",
 			"./maddy/setup-users.sh:/data/setup-users.sh:ro",
 			"mail-data:/data",
+			"profile-data:/etc/darkpipe-app-passwords:ro",
+			"./spam-filter/rspamd/dkim-keys:/etc/darkpipe-dkim:ro",
 		},
 		Networks: []string{"darkpipe"},
 		Deploy: &ComposeDeploy{
@@ -332,6 +339,12 @@ func radicaleService(cfg *config.Config) *ComposeService {
 	}
 }
 
+// rspamdHealthcheck runs in the Rspamd image, which has bash but no nc.
+// It asks the milter proxy (11332) and the normal worker (11333) for /ping;
+// both answer "pong". A bare connect to 11332 would log a milter error.
+// "$$" is how a compose file spells a literal "$".
+const rspamdHealthcheck = `bash -c 'for p in 11332 11333; do exec 3<>/dev/tcp/127.0.0.1/$$p && printf "GET /ping HTTP/1.0\r\n\r\n" >&3 && grep -q pong <&3 || exit 1; done'`
+
 // rspamdService returns the Rspamd spam filter service configuration
 func rspamdService() *ComposeService {
 	return &ComposeService{
@@ -363,7 +376,8 @@ func rspamdService() *ComposeService {
 			},
 		},
 		HealthCheck: &ComposeHealthCheck{
-			Test:     []string{"CMD", "nc", "-z", "localhost", "11332"},
+			// The Rspamd image has no nc; see rspamdHealthcheck.
+			Test:     []string{"CMD-SHELL", rspamdHealthcheck},
 			Interval: "30s",
 			Timeout:  "10s",
 			Retries:  3,
