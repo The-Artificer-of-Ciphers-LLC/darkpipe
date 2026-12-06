@@ -180,7 +180,13 @@ func TestGenerateProfileServerMountsAndEnvVars(t *testing.T) {
 	if cf2.Services["maddy"].Environment["MAIL_HOSTNAME"] != "mail.example.com" {
 		t.Errorf("maddy MAIL_HOSTNAME = %q, want mail.example.com", cf2.Services["maddy"].Environment["MAIL_HOSTNAME"])
 	}
-	assertContainsPrefix(t, cf2.Services["maddy"].Volumes, "./maddy/maddy.conf:")
+	assertContainsPrefix(t, cf2.Services["maddy"].Volumes, "./maddy/maddy.conf:/etc/maddy-defaults/maddy.conf")
+	assertContainsPrefix(t, cf2.Services["maddy"].Volumes, "./spam-filter/rspamd/dkim-keys:/etc/darkpipe-dkim:ro")
+	assertContainsPrefix(t, cf2.Services["maddy"].Tmpfs, "/etc/maddy")
+	assertContainsPrefix(t, cf2.Services["maddy"].GroupAdd, "11333")
+	if cf2.Services["maddy"].Environment["DKIM_SELECTOR"] == "" {
+		t.Errorf("maddy DKIM_SELECTOR is not set")
+	}
 	assertContainsPrefix(t, cf2.Services["snappymail"].Volumes, "./webmail/snappymail/domains/default.json:")
 	assertContainsPrefix(t, cf2.Services["radicale"].Volumes, "./caldav-carddav/radicale/config:")
 	if cf2.Services["radicale"].Environment["RADICALE_CONFIG"] != "/config/config" {
