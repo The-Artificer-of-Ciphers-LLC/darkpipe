@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
+  workflow_dispatch:
 
 permissions:
   pull-requests: write
@@ -13,11 +14,16 @@ jobs:
   dependabot-auto-merge:
     name: Auto-Merge Eligible Dependabot PR
     runs-on: ubuntu-latest
-    if: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success')
     steps:
-      - name: Auto-merge eligible Dependabot PR
+      - name: Check PR eligibility
+        id: check
+        if: github.event_name == 'workflow_run'
         env:
-          GH_TOKEN: ${{ secrets.DEPENDABOT_AUTO_MERGE_TOKEN || secrets.UPSTREAM_WATCH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
@@ -59,17 +65,66 @@ jobs:
 
           if [ -z "$PR_URL" ]; then
             echo "No open Dependabot PR targeting main for ${HEAD_OWNER}:${HEAD_BRANCH}; skipping."
+            echo "action=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           case "$PR_URL" in
             SKIP:*)
               echo "Skipping major version bump (requires manual review): ${PR_URL#SKIP:}"
-              exit 0
+              echo "action=skip" >> "$GITHUB_OUTPUT"
               ;;
             MERGE:*)
               TARGET_URL="${PR_URL#MERGE:}"
-              echo "Queueing auto-merge for ${TARGET_URL}"
-              gh pr merge --auto "$TARGET_URL" || gh pr merge "$TARGET_URL" || gh pr merge --auto --squash "$TARGET_URL" || gh pr merge --squash "$TARGET_URL"
+              echo "action=merge" >> "$GITHUB_OUTPUT"
+              echo "target_url=${TARGET_URL}" >> "$GITHUB_OUTPUT"
               ;;
           esac
+
+      - name: Check GitHub App credentials
+        id: creds
+        if: github.event_name == 'workflow_dispatch' || steps.check.outputs.action == 'merge'
+        env:
+          APP_ID: ${{ vars.APP_ID }}
+          APP_KEY_SET: ${{ secrets.APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -n "$APP_ID" ] && [ "$APP_KEY_SET" = "true" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "GitHub App credentials (APP_ID and APP_PRIVATE_KEY) are available."
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "GitHub App credentials missing (APP_ID_SET=$([ -n "$APP_ID" ] && echo true || echo false), APP_KEY_SET=${APP_KEY_SET})."
+          fi
+
+      - name: Create GitHub App token
+        id: app
+        if: steps.creds.outputs.ready == 'true' && (github.event_name == 'workflow_dispatch' || steps.check.outputs.action == 'merge')
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Verify App token
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          CREDS_READY: ${{ steps.creds.outputs.ready }}
+        run: |
+          if [ "$CREDS_READY" != "true" ]; then
+            echo "Error: vars.APP_ID and/or secrets.APP_PRIVATE_KEY are not shared with ${REPO}." >&2
+            exit 1
+          fi
+          gh api "repos/${REPO}" --jq '.full_name'
+          echo "Verified taoc-dependabot-updater installation token for ${REPO}"
+
+      - name: Queue eligible Dependabot PR
+        if: github.event_name == 'workflow_run' && steps.check.outputs.action == 'merge'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.DEPENDABOT_AUTO_MERGE_TOKEN || secrets.UPSTREAM_WATCH_TOKEN || secrets.GITHUB_TOKEN }}
+          TARGET_URL: ${{ steps.check.outputs.target_url }}
+        run: |
+          echo "Queueing auto-merge for ${TARGET_URL}"
+          gh pr merge --auto "$TARGET_URL" || gh pr merge "$TARGET_URL" || gh pr merge --auto --squash "$TARGET_URL" || gh pr merge --squash "$TARGET_URL"

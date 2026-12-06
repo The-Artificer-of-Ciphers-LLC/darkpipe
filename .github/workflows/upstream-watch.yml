@@ -96,9 +96,34 @@ jobs:
     needs: [check-upstream, validate-latest-builds]
     runs-on: ubuntu-latest
     steps:
+      - name: Check GitHub App credentials
+        id: creds
+        env:
+          APP_ID: ${{ vars.APP_ID }}
+          APP_KEY_SET: ${{ secrets.APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -n "$APP_ID" ] && [ "$APP_KEY_SET" = "true" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "GitHub App credentials (APP_ID and APP_PRIVATE_KEY) are available."
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "GitHub App credentials missing (APP_ID_SET=$([ -n "$APP_ID" ] && echo true || echo false), APP_KEY_SET=${APP_KEY_SET})."
+          fi
+
+      - name: Create GitHub App token
+        id: app
+        if: steps.creds.outputs.ready == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
       - uses: actions/checkout@v7
         with:
-          token: ${{ secrets.UPSTREAM_WATCH_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ steps.app.outputs.token || secrets.UPSTREAM_WATCH_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Update upstream containers manifest
         env:
@@ -113,7 +138,7 @@ jobs:
 
       - name: Open or update upstream container PR
         env:
-          GH_TOKEN: ${{ secrets.UPSTREAM_WATCH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.UPSTREAM_WATCH_TOKEN || secrets.GITHUB_TOKEN }}
           SECURITY_UPDATES: ${{ needs.check-upstream.outputs.security_updates }}
         run: |
           if git diff --quiet deploy/upstream-containers.json; then
