@@ -11,6 +11,9 @@ on:
       - 'home-device/profiles/go.mod'
       - 'home-device/profiles/go.sum'
       - 'deploy/upstream-containers.json'
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
   schedule:
     - cron: '30 6 * * *'
   workflow_dispatch:
@@ -27,6 +30,10 @@ permissions:
 jobs:
   prepare:
     name: Check Release Eligibility
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'merge_group' &&
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     outputs:
       should_release: ${{ steps.eval.outputs.should_release }}
@@ -42,8 +49,29 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
+          MERGE_GROUP_SHA: ${{ github.event.workflow_run.head_sha }}
+          MERGE_GROUP_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          git fetch --tags --force
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            PR_NUM=$(echo "$MERGE_GROUP_BRANCH" | sed -nE 's|^gh-readonly-queue/[^/]+/pr-([0-9]+)-.*|\1|p')
+            for i in $(seq 1 12); do
+              git fetch origin main --tags --force
+              if [ -n "$MERGE_GROUP_SHA" ] && git merge-base --is-ancestor "$MERGE_GROUP_SHA" origin/main 2>/dev/null; then
+                break
+              fi
+              if [ -n "$PR_NUM" ]; then
+                PR_STATE=$(gh pr view "$PR_NUM" --repo "$REPO" --json state --jq .state 2>/dev/null || echo "")
+                if [ -n "$PR_STATE" ] && [ "$PR_STATE" != "OPEN" ]; then
+                  break
+                fi
+              fi
+              echo "Waiting for merge queue to land ${MERGE_GROUP_BRANCH} on main (${i}/12)..."
+              sleep 5
+            done
+            git checkout --detach origin/main
+          else
+            git fetch --tags --force
+          fi
 
           LATEST_TAG=$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
           if [ -z "$LATEST_TAG" ]; then

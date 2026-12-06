@@ -1,0 +1,7 @@
+go 1.27.4
+
+use (
+	.
+	./deploy/setup
+	./home-device/profiles
+)
