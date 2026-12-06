@@ -128,17 +128,24 @@ func maddyService(cfg *config.Config) *ComposeService {
 		SecurityOpt:   []string{"no-new-privileges:true"},
 		CapDrop:       []string{"ALL"},
 		CapAdd:        []string{"NET_BIND_SERVICE"},
-		ReadOnly:      true,
-		Tmpfs:         []string{"/tmp", "/run"},
-		Ports:         []string{"25:25", "587:587", "993:993"},
+		// The DKIM key is owned by _rspamd (uid/gid 11333), mode 0640; Maddy
+		// runs as root without CAP_DAC_OVERRIDE and reads it through the group.
+		GroupAdd: []string{"11333"},
+		ReadOnly: true,
+		// /etc/maddy holds the config that entrypoint-wrapper.sh renders.
+		Tmpfs: []string{"/tmp", "/run", "/etc/maddy"},
+		Ports: []string{"25:25", "587:587", "993:993"},
 		Environment: map[string]string{
 			"MAIL_DOMAIN":   cfg.MailDomain,
 			"MAIL_HOSTNAME": "mail." + cfg.MailDomain,
+			"DKIM_SELECTOR": "${DKIM_SELECTOR:-darkpipe}",
 		},
 		Volumes: []string{
-			"./maddy/maddy.conf:/data/maddy.conf:ro",
+			"./maddy/maddy.conf:/etc/maddy-defaults/maddy.conf:ro",
 			"./maddy/setup-users.sh:/data/setup-users.sh:ro",
 			"mail-data:/data",
+			"profile-data:/etc/darkpipe-app-passwords:ro",
+			"./spam-filter/rspamd/dkim-keys:/etc/darkpipe-dkim:ro",
 		},
 		Networks: []string{"darkpipe"},
 		Deploy: &ComposeDeploy{

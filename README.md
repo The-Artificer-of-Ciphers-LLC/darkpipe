@@ -300,7 +300,7 @@ export CLOUDFLARE_API_TOKEN=<your-token>     # Cloudflare only
   --apply
 ```
 
-Install the DKIM key where Rspamd signs your outgoing mail. The file must be named `<domain>.<selector>.key`, and it must belong to the Rspamd container's own user (`_rspamd`, uid 11333), because the key stays readable by its owner only. This command copies the key and hands it to that user in one step, using the Rspamd image itself, so it still needs no `sudo`:
+Install the DKIM key where Rspamd signs your outgoing mail. The file must be named `<domain>.<selector>.key`, and it must belong to the Rspamd container's own user and group (`_rspamd`, uid and gid 11333), because only that user and group can read it (the Maddy profile reads the same key through the group). This command copies the key and hands it to that user in one step, using the Rspamd image itself, so it still needs no `sudo`:
 
 ```bash
 mkdir -p home-device/spam-filter/rspamd/dkim-keys
@@ -308,7 +308,7 @@ docker run --rm --user 0 --entrypoint install \
   -v "$PWD/dkim:/src:ro" \
   -v "$PWD/home-device/spam-filter/rspamd/dkim-keys:/keys" \
   rspamd/rspamd:latest \
-  -o _rspamd -g _rspamd -m 0600 \
+  -o _rspamd -g _rspamd -m 0640 \
   /src/darkpipe-2026q4.private.pem /keys/example.com.darkpipe-2026q4.key
 ```
 
