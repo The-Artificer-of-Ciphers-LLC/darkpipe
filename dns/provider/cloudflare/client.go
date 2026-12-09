@@ -1,13 +1,13 @@
 // Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-
 package cloudflare
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/cloudflare/cloudflare-go/v6"
@@ -96,7 +96,7 @@ func (c *Client) Capabilities() provider.Capabilities {
 			"MX":    true,
 			"CNAME": true,
 			"A":     true,
-			"SRV":   false,
+			"SRV":   true,
 		},
 	}
 }
@@ -170,6 +170,12 @@ func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
 			Type:    cloudflare.F(dns.CNAMERecordTypeCNAME),
 			Content: cloudflare.F(rec.Content),
 		}
+	case "SRV":
+		srv, err := srvParam(rec)
+		if err != nil {
+			return err
+		}
+		body = srv
 	default:
 		return fmt.Errorf("unsupported record type: %s", rec.Type)
 	}
@@ -231,6 +237,12 @@ func (c *Client) UpdateRecord(ctx context.Context, recordID string, rec provider
 			Type:    cloudflare.F(dns.CNAMERecordTypeCNAME),
 			Content: cloudflare.F(rec.Content),
 		}
+	case "SRV":
+		srv, err := srvParam(rec)
+		if err != nil {
+			return err
+		}
+		body = srv
 	default:
 		return fmt.Errorf("unsupported record type: %s", rec.Type)
 	}
@@ -332,4 +344,36 @@ func extractDomain(name string) string {
 	}
 
 	return name
+}
+
+// srvParam builds a Cloudflare SRV record from content in the form
+// "priority weight port target".
+func srvParam(rec provider.Record) (dns.SRVRecordParam, error) {
+	fields := strings.Fields(rec.Content)
+	if len(fields) != 4 {
+		return dns.SRVRecordParam{}, fmt.Errorf("invalid SRV content %q: want \"priority weight port target\"", rec.Content)
+	}
+	nums := make([]float64, 3)
+	for i, f := range fields[:3] {
+		n, err := strconv.ParseUint(f, 10, 16)
+		if err != nil {
+			return dns.SRVRecordParam{}, fmt.Errorf("invalid SRV content %q: %w", rec.Content, err)
+		}
+		nums[i] = float64(n)
+	}
+	target := fields[3]
+	if target != "." {
+		target = strings.TrimSuffix(target, ".")
+	}
+	return dns.SRVRecordParam{
+		Name: cloudflare.F(rec.Name),
+		TTL:  cloudflare.F(dns.TTL(rec.TTL)),
+		Type: cloudflare.F(dns.SRVRecordTypeSRV),
+		Data: cloudflare.F(dns.SRVRecordDataParam{
+			Priority: cloudflare.F(nums[0]),
+			Weight:   cloudflare.F(nums[1]),
+			Port:     cloudflare.F(nums[2]),
+			Target:   cloudflare.F(target),
+		}),
+	}, nil
 }

@@ -1,7 +1,6 @@
 // Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-
 package validator
 
 import (
@@ -78,7 +77,8 @@ func (c *Checker) queryCNAME(ctx context.Context, domain string) (string, error)
 }
 
 // CheckSRV validates that the required SRV records exist for email autodiscovery.
-func (c *Checker) CheckSRV(ctx context.Context, domain string) CheckResult {
+// When mailHostname is set, both records must also point at it.
+func (c *Checker) CheckSRV(ctx context.Context, domain, mailHostname string) CheckResult {
 	// Check _imaps._tcp SRV record
 	imapsSrvs, err := c.querySRV(ctx, "_imaps", "_tcp", domain)
 	if err != nil {
@@ -116,6 +116,17 @@ func (c *Checker) CheckSRV(ctx context.Context, domain string) CheckResult {
 		}
 	}
 
+	if mailHostname != "" && !sameTarget(imapsSrv.Target, mailHostname) {
+		return CheckResult{
+			RecordType: "SRV",
+			Name:       fmt.Sprintf("_imaps._tcp.%s", domain),
+			Expected:   fmt.Sprintf("Target %s", mailHostname),
+			Actual:     fmt.Sprintf("Target %s", imapsSrv.Target),
+			Pass:       false,
+			Error:      "IMAPS SRV record points at the wrong host",
+		}
+	}
+
 	// Check _submission._tcp SRV record
 	submissionSrvs, err := c.querySRV(ctx, "_submission", "_tcp", domain)
 	if err != nil {
@@ -150,6 +161,17 @@ func (c *Checker) CheckSRV(ctx context.Context, domain string) CheckResult {
 			Actual:     fmt.Sprintf("Port %d", submissionSrv.Port),
 			Pass:       false,
 			Error:      "SUBMISSION SRV record has wrong port",
+		}
+	}
+
+	if mailHostname != "" && !sameTarget(submissionSrv.Target, mailHostname) {
+		return CheckResult{
+			RecordType: "SRV",
+			Name:       fmt.Sprintf("_submission._tcp.%s", domain),
+			Expected:   fmt.Sprintf("Target %s", mailHostname),
+			Actual:     fmt.Sprintf("Target %s", submissionSrv.Target),
+			Pass:       false,
+			Error:      "SUBMISSION SRV record points at the wrong host",
 		}
 	}
 
@@ -261,4 +283,8 @@ func (c *Checker) CheckAutodiscoverCNAMEs(ctx context.Context, domain, expectedT
 		Pass:       true,
 		Error:      "",
 	}
+}
+
+func sameTarget(a, b string) bool {
+	return strings.EqualFold(strings.TrimSuffix(a, "."), strings.TrimSuffix(b, "."))
 }
