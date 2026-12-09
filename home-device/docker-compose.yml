@@ -59,6 +59,12 @@ services:
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-changeme}
     networks:
       - darkpipe
+    # Stalwart looks up the rspamd milter once at startup. If rspamd is not
+    # running yet, Stalwart drops the milter and accepts mail without spam
+    # filtering or DKIM signing until it restarts, so wait for rspamd first.
+    depends_on:
+      rspamd:
+        condition: service_healthy
     deploy:
       resources:
         limits:

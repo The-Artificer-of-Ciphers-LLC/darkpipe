@@ -6,3 +6,4 @@
 {"@type":"update","object":"MtaOutboundStrategy","value":{"route":{"match":{"0":{"if":"is_local_domain(rcpt_domain)","then":"'local'"}},"else":"'relay'"}}}
 {"@type":"update","object":"MtaStageData","value":{"maxMessageSize":{"else":"52428800"},"dkimSignDomain":{"else":"false"},"enableSpamFilter":{"else":"false"}}}
 {"@type":"update","object":"SystemSettings","value":{"defaultHostname":"__MAIL_HOSTNAME__","defaultDomainId":"#dom"}}
+{"@type":"reconcile","object":"Tracer","matchOn":"*","value":{"console":{"@type":"Stdout","level":"info","enable":true,"ansi":false,"buffered":false,"lossy":false,"multiline":false}}}
