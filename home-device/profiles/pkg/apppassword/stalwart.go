@@ -6,23 +6,27 @@ package apppassword
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
-	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 const (
-	defaultStalwartBaseURL      = "http://stalwart:8080"
-	defaultStalwartMetadataPath = "/data/stalwart-app-passwords.json"
+	defaultStalwartBaseURL = "http://stalwart:8080"
+
+	// JMAP capabilities used for Stalwart's management objects.
+	jmapCoreCapability     = "urn:ietf:params:jmap:core"
+	stalwartJMAPCapability = "urn:stalwart:jmap"
+
+	// stalwartIDSeparator joins the Stalwart object id and the account
+	// address into one AppPassword.ID, so Revoke knows which account an id
+	// belongs to without keeping any local state.
+	stalwartIDSeparator = ":"
 )
 
 // StalwartConfig configures a StalwartStore instance.
@@ -30,7 +34,6 @@ type StalwartConfig struct {
 	BaseURL       string
 	AdminUser     string
 	AdminPassword string
-	MetadataPath  string
 	Client        *http.Client
 }
 
@@ -45,39 +48,33 @@ func LoadStalwartConfigFromEnv() StalwartConfig {
 		BaseURL:       baseURL,
 		AdminUser:     os.Getenv("STALWART_ADMIN_USER"),
 		AdminPassword: os.Getenv("STALWART_ADMIN_PASSWORD"),
-		MetadataPath:  defaultStalwartMetadataPath,
 	}
 }
 
-// StalwartStore implements Store using Stalwart's REST API (/api/principal/{email}).
+// StalwartStore keeps app passwords in Stalwart 1.x itself, as AppPassword
+// objects managed over JMAP (x:AppPassword/get and /set).
+//
+// Stalwart generates each secret and returns it once, so new app passwords
+// are made with Issue, not Create. The store acts on a user's account by
+// signing in as the administrator in Stalwart's master-user form
+// ("user@example.com%admin@example.com" with the administrator's password),
+// which needs the administrator to hold Stalwart's impersonate permission.
+// Nothing is kept on local disk: device names and creation times live in
+// Stalwart, so app passwords made in Stalwart's own account manager are
+// listed too.
 type StalwartStore struct {
 	BaseURL       string
 	AdminUser     string
 	AdminPassword string
-	MetadataPath  string
 	Client        *http.Client
-
-	mu      sync.RWMutex
-	loaded  bool
-	records map[string]AppPassword
 }
 
-type stalwartPrincipalResponse struct {
-	Data *struct {
-		Secrets []string `json:"secrets"`
-	} `json:"data"`
-	Secrets []string `json:"secrets"`
-}
+// ErrServerIssuedSecret is returned by StalwartStore.Create: Stalwart
+// generates app passwords itself and cannot take one chosen elsewhere.
+var ErrServerIssuedSecret = errors.New("stalwart generates app passwords itself; use Issue instead of Create")
 
-type stalwartPatchOp struct {
-	Action string   `json:"action"`
-	Field  string   `json:"field"`
-	Value  []string `json:"value"`
-}
-
-type stalwartMetadata struct {
-	Passwords []AppPassword `json:"passwords"`
-}
+// errStalwartUnauthorized means Stalwart refused the sign-in.
+var errStalwartUnauthorized = errors.New("stalwart refused the sign-in")
 
 // NewStalwartStore creates a Stalwart backend store from environment variables.
 func NewStalwartStore() *StalwartStore {
@@ -90,10 +87,6 @@ func NewStalwartStoreWithConfig(cfg StalwartConfig) *StalwartStore {
 	if baseURL == "" {
 		baseURL = defaultStalwartBaseURL
 	}
-	metadataPath := cfg.MetadataPath
-	if metadataPath == "" {
-		metadataPath = defaultStalwartMetadataPath
-	}
 	client := cfg.Client
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
@@ -103,119 +96,152 @@ func NewStalwartStoreWithConfig(cfg StalwartConfig) *StalwartStore {
 		BaseURL:       baseURL,
 		AdminUser:     cfg.AdminUser,
 		AdminPassword: cfg.AdminPassword,
-		MetadataPath:  metadataPath,
 		Client:        client,
-		records:       make(map[string]AppPassword),
 	}
 }
 
-func (s *StalwartStore) principalURL(email string) string {
-	base := strings.TrimRight(s.BaseURL, "/")
-	return fmt.Sprintf("%s/api/principal/%s", base, url.PathEscape(email))
+// jmapSession is the part of the JMAP session resource this store needs.
+type jmapSession struct {
+	PrimaryAccounts map[string]string          `json:"primaryAccounts"`
+	Accounts        map[string]json.RawMessage `json:"accounts"`
 }
 
-func (s *StalwartStore) ensureLoadedLocked() {
-	if s.records == nil {
-		s.records = make(map[string]AppPassword)
-	}
-	if s.loaded {
-		return
-	}
-	s.loaded = true
+type jmapRequest struct {
+	Using       []string `json:"using"`
+	MethodCalls [][3]any `json:"methodCalls"`
+}
 
-	if s.MetadataPath == "" {
-		return
+type jmapResponse struct {
+	MethodResponses [][3]json.RawMessage `json:"methodResponses"`
+}
+
+// jmapError is both a method-level error and a per-object SetError.
+type jmapError struct {
+	Type        string `json:"type"`
+	Description string `json:"description"`
+}
+
+func (e jmapError) String() string {
+	if e.Description != "" {
+		return e.Type + ": " + e.Description
 	}
-	data, err := os.ReadFile(s.MetadataPath)
+	return e.Type
+}
+
+type stalwartAppPassword struct {
+	ID          string `json:"id"`
+	Description string `json:"description"`
+	Secret      string `json:"secret"`
+	CreatedAt   string `json:"createdAt"`
+}
+
+type stalwartAppPasswordGetResponse struct {
+	List []stalwartAppPassword `json:"list"`
+}
+
+type stalwartAppPasswordSetResponse struct {
+	Created      map[string]stalwartAppPassword `json:"created"`
+	NotCreated   map[string]jmapError           `json:"notCreated"`
+	Destroyed    []string                       `json:"destroyed"`
+	NotDestroyed map[string]jmapError           `json:"notDestroyed"`
+}
+
+func (s *StalwartStore) requireAdmin() error {
+	if s.AdminUser == "" || s.AdminPassword == "" {
+		return fmt.Errorf("STALWART_ADMIN_USER and STALWART_ADMIN_PASSWORD must be set")
+	}
+	return nil
+}
+
+func (s *StalwartStore) baseURL() string {
+	return strings.TrimRight(s.BaseURL, "/")
+}
+
+// adminLoginFor returns the sign-in name that lets the administrator act on
+// email's account: the master-user form, or the administrator's own name
+// when email is the administrator.
+func (s *StalwartStore) adminLoginFor(email string) string {
+	if strings.EqualFold(email, s.AdminUser) {
+		return s.AdminUser
+	}
+	return email + "%" + s.AdminUser
+}
+
+// session fetches the JMAP session for user/password and returns the id of
+// the account it belongs to.
+func (s *StalwartStore) session(user, password string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, s.baseURL()+"/jmap/session", nil)
 	if err != nil {
-		return
+		return "", fmt.Errorf("create request: %w", err)
 	}
-	var meta stalwartMetadata
-	if err := json.Unmarshal(data, &meta); err != nil {
-		return
-	}
-	for _, pw := range meta.Passwords {
-		if pw.ID != "" {
-			s.records[pw.ID] = pw
-		}
-	}
-}
-
-func (s *StalwartStore) saveMetadataLocked() {
-	if s.MetadataPath == "" {
-		return
-	}
-	meta := stalwartMetadata{
-		Passwords: make([]AppPassword, 0, len(s.records)),
-	}
-	for _, pw := range s.records {
-		meta.Passwords = append(meta.Passwords, pw)
-	}
-	sort.Slice(meta.Passwords, func(i, j int) bool {
-		if !meta.Passwords[i].CreatedAt.Equal(meta.Passwords[j].CreatedAt) {
-			return meta.Passwords[i].CreatedAt.Before(meta.Passwords[j].CreatedAt)
-		}
-		return meta.Passwords[i].ID < meta.Passwords[j].ID
-	})
-
-	if err := writeJSONFile(s.MetadataPath, meta); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to write stalwart metadata: %v\n", err)
-	}
-}
-
-func (s *StalwartStore) getPrincipalSecrets(email string) ([]string, bool, error) {
-	req, err := http.NewRequest(http.MethodGet, s.principalURL(email), nil)
-	if err != nil {
-		return nil, false, fmt.Errorf("create request: %w", err)
-	}
-	req.SetBasicAuth(s.AdminUser, s.AdminPassword)
+	req.SetBasicAuth(user, password)
 
 	resp, err := s.Client.Do(req)
 	if err != nil {
-		return nil, false, fmt.Errorf("http request: %w", err)
+		return "", fmt.Errorf("http request: %w", err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, false, nil
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return "", errStalwartUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, false, fmt.Errorf("stalwart api error: %s (status %d)", string(body), resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("stalwart session error: %s (status %d)", strings.TrimSpace(string(body)), resp.StatusCode)
 	}
 
-	var parsed stalwartPrincipalResponse
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
-		return nil, false, fmt.Errorf("decode response: %w", err)
+	var sess jmapSession
+	if err := json.NewDecoder(resp.Body).Decode(&sess); err != nil {
+		return "", fmt.Errorf("decode session: %w", err)
 	}
-
-	if parsed.Data != nil {
-		return append([]string(nil), parsed.Data.Secrets...), true, nil
+	for _, capability := range []string{stalwartJMAPCapability, jmapCoreCapability} {
+		if id := sess.PrimaryAccounts[capability]; id != "" {
+			return id, nil
+		}
 	}
-	return append([]string(nil), parsed.Secrets...), true, nil
+	if len(sess.Accounts) == 1 {
+		for id := range sess.Accounts {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("stalwart session has no primary account")
 }
 
-func (s *StalwartStore) patchPrincipalSecrets(email string, secrets []string) error {
-	if secrets == nil {
-		secrets = []string{}
+// accountFor signs in as the administrator acting on email's account and
+// returns that account's JMAP id.
+func (s *StalwartStore) accountFor(email string) (string, error) {
+	if strings.Contains(email, "%") {
+		return "", fmt.Errorf("stalwart account address %q contains %%, which its master-user sign-in cannot express", email)
 	}
-	ops := []stalwartPatchOp{
-		{
-			Action: "set",
-			Field:  "secrets",
-			Value:  secrets,
-		},
+	accountID, err := s.session(s.adminLoginFor(email), s.AdminPassword)
+	if errors.Is(err, errStalwartUnauthorized) {
+		return "", fmt.Errorf("stalwart refused the administrator's sign-in for %s: check STALWART_ADMIN_USER and STALWART_ADMIN_PASSWORD, that the account exists, and that the administrator may impersonate accounts", email)
 	}
-	body, err := json.Marshal(ops)
+	return accountID, err
+}
+
+// call runs one JMAP method as the administrator acting on email's account
+// and decodes its arguments into out.
+func (s *StalwartStore) call(email, method string, args map[string]any, out any) error {
+	accountID, err := s.accountFor(email)
 	if err != nil {
-		return fmt.Errorf("marshal payload: %w", err)
+		return err
+	}
+	args["accountId"] = accountID
+
+	payload, err := json.Marshal(jmapRequest{
+		Using:       []string{jmapCoreCapability, stalwartJMAPCapability},
+		MethodCalls: [][3]any{{method, args, "0"}},
+	})
+	if err != nil {
+		return fmt.Errorf("marshal request: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPatch, s.principalURL(email), bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, s.baseURL()+"/jmap/", bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	req.SetBasicAuth(s.AdminUser, s.AdminPassword)
+	req.SetBasicAuth(s.adminLoginFor(email), s.AdminPassword)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := s.Client.Do(req)
@@ -224,158 +250,188 @@ func (s *StalwartStore) patchPrincipalSecrets(email string, secrets []string) er
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("stalwart api error: %s (status %d)", string(respBody), resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("stalwart api error: %s (status %d)", strings.TrimSpace(string(body)), resp.StatusCode)
 	}
 
+	var parsed jmapResponse
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	if len(parsed.MethodResponses) != 1 {
+		return fmt.Errorf("stalwart returned %d method responses, want 1", len(parsed.MethodResponses))
+	}
+
+	var name string
+	if err := json.Unmarshal(parsed.MethodResponses[0][0], &name); err != nil {
+		return fmt.Errorf("decode method name: %w", err)
+	}
+	if name == "error" {
+		var mErr jmapError
+		_ = json.Unmarshal(parsed.MethodResponses[0][1], &mErr)
+		return fmt.Errorf("stalwart %s failed: %s", method, mErr)
+	}
+	if name != method {
+		return fmt.Errorf("stalwart answered %s with %s", method, name)
+	}
+	if err := json.Unmarshal(parsed.MethodResponses[0][1], out); err != nil {
+		return fmt.Errorf("decode %s response: %w", method, err)
+	}
 	return nil
 }
 
-func (s *StalwartStore) Create(email, deviceName, plainPassword string) (*AppPassword, error) {
-	if s.AdminUser == "" || s.AdminPassword == "" {
-		return nil, fmt.Errorf("STALWART_ADMIN_USER and STALWART_ADMIN_PASSWORD must be set")
-	}
-
-	hash, err := HashPassword(plainPassword)
-	if err != nil {
-		return nil, fmt.Errorf("hash password: %w", err)
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureLoadedLocked()
-
-	secrets, found, err := s.getPrincipalSecrets(email)
-	if err != nil {
-		return nil, fmt.Errorf("get principal: %w", err)
-	}
-	if !found {
-		return nil, fmt.Errorf("principal not found: %s", email)
-	}
-
-	if !slices.Contains(secrets, hash) {
-		secrets = append(secrets, hash)
-	}
-
-	if err := s.patchPrincipalSecrets(email, secrets); err != nil {
-		return nil, fmt.Errorf("update principal secrets: %w", err)
-	}
-
-	appPassword := &AppPassword{
-		ID:             uuid.New().String(),
-		Email:          email,
-		DeviceName:     deviceName,
-		HashedPassword: hash,
-		CreatedAt:      time.Now(),
-		LastUsedAt:     time.Time{},
-	}
-
-	s.records[appPassword.ID] = *appPassword
-	s.saveMetadataLocked()
-
-	return appPassword, nil
+func joinStalwartID(objectID, email string) string {
+	return objectID + stalwartIDSeparator + email
 }
 
-func (s *StalwartStore) List(email string) ([]AppPassword, error) {
-	if s.AdminUser == "" || s.AdminPassword == "" {
-		return nil, fmt.Errorf("STALWART_ADMIN_USER and STALWART_ADMIN_PASSWORD must be set")
+func splitStalwartID(id string) (objectID, email string, ok bool) {
+	objectID, email, ok = strings.Cut(id, stalwartIDSeparator)
+	if !ok || objectID == "" || !strings.Contains(email, "@") {
+		return "", "", false
 	}
+	return objectID, email, true
+}
 
-	secrets, found, err := s.getPrincipalSecrets(email)
+func parseStalwartTime(value string) time.Time {
+	t, err := time.Parse(time.RFC3339, value)
 	if err != nil {
-		return nil, fmt.Errorf("get principal: %w", err)
+		return time.Time{}
 	}
-	if !found {
-		return []AppPassword{}, nil
+	return t
+}
+
+// Create always fails with ErrServerIssuedSecret, because Stalwart makes the
+// secret. Callers check for SecretIssuer and use Issue.
+func (s *StalwartStore) Create(email, deviceName, plainPassword string) (*AppPassword, error) {
+	if err := s.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return nil, ErrServerIssuedSecret
+}
+
+// Issue asks Stalwart for a new app password on email's account and returns
+// it with the secret, which Stalwart shows only once.
+func (s *StalwartStore) Issue(email, deviceName string) (*AppPassword, string, error) {
+	if err := s.requireAdmin(); err != nil {
+		return nil, "", err
 	}
 
-	activeSecrets := make(map[string]struct{}, len(secrets))
-	for _, sec := range secrets {
-		activeSecrets[sec] = struct{}{}
+	var resp stalwartAppPasswordSetResponse
+	err := s.call(email, "x:AppPassword/set", map[string]any{
+		"create": map[string]any{
+			"new": map[string]any{
+				"description": deviceName,
+				"permissions": map[string]any{"@type": "Inherit"},
+			},
+		},
+	}, &resp)
+	if err != nil {
+		return nil, "", err
+	}
+	if setErr, failed := resp.NotCreated["new"]; failed {
+		return nil, "", fmt.Errorf("stalwart did not create the app password: %s", setErr)
+	}
+	created, ok := resp.Created["new"]
+	if !ok || created.ID == "" {
+		return nil, "", fmt.Errorf("stalwart did not report the new app password")
+	}
+	if created.Secret == "" {
+		// Without the secret the app password is useless, so take it back.
+		_ = s.destroy(email, created.ID)
+		return nil, "", fmt.Errorf("stalwart did not return the new app password's secret")
 	}
 
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	createdAt := parseStalwartTime(created.CreatedAt)
+	if createdAt.IsZero() {
+		createdAt = time.Now()
+	}
+	return &AppPassword{
+		ID:         joinStalwartID(created.ID, email),
+		Email:      email,
+		DeviceName: deviceName,
+		CreatedAt:  createdAt,
+	}, created.Secret, nil
+}
 
-	if !s.loaded {
-		s.mu.RUnlock()
-		s.mu.Lock()
-		s.ensureLoadedLocked()
-		s.mu.Unlock()
-		s.mu.RLock()
+// List returns the app passwords on email's account, oldest first.
+func (s *StalwartStore) List(email string) ([]AppPassword, error) {
+	if err := s.requireAdmin(); err != nil {
+		return nil, err
 	}
 
-	result := make([]AppPassword, 0)
-	for _, pw := range s.records {
-		if pw.Email != email {
+	var resp stalwartAppPasswordGetResponse
+	err := s.call(email, "x:AppPassword/get", map[string]any{
+		"ids":        nil,
+		"properties": []string{"id", "description", "createdAt"},
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]AppPassword, 0, len(resp.List))
+	for _, pw := range resp.List {
+		if pw.ID == "" {
 			continue
 		}
-		if _, ok := activeSecrets[pw.HashedPassword]; ok {
-			result = append(result, pw)
-		}
+		result = append(result, AppPassword{
+			ID:         joinStalwartID(pw.ID, email),
+			Email:      email,
+			DeviceName: pw.Description,
+			CreatedAt:  parseStalwartTime(pw.CreatedAt),
+		})
 	}
-
 	sort.Slice(result, func(i, j int) bool {
 		if !result[i].CreatedAt.Equal(result[j].CreatedAt) {
 			return result[i].CreatedAt.Before(result[j].CreatedAt)
 		}
 		return result[i].ID < result[j].ID
 	})
-
 	return result, nil
 }
 
-func (s *StalwartStore) Revoke(id string) error {
-	if s.AdminUser == "" || s.AdminPassword == "" {
-		return fmt.Errorf("STALWART_ADMIN_USER and STALWART_ADMIN_PASSWORD must be set")
+func (s *StalwartStore) destroy(email, objectID string) error {
+	var resp stalwartAppPasswordSetResponse
+	if err := s.call(email, "x:AppPassword/set", map[string]any{
+		"destroy": []string{objectID},
+	}, &resp); err != nil {
+		return err
 	}
+	if setErr, failed := resp.NotDestroyed[objectID]; failed {
+		if setErr.Type == "notFound" {
+			return fmt.Errorf("app password not found: %s", objectID)
+		}
+		return fmt.Errorf("stalwart did not revoke the app password: %s", setErr)
+	}
+	for _, id := range resp.Destroyed {
+		if id == objectID {
+			return nil
+		}
+	}
+	return fmt.Errorf("stalwart did not confirm revoking the app password")
+}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureLoadedLocked()
-
-	record, ok := s.records[id]
+// Revoke deletes the app password with the given id from Stalwart.
+func (s *StalwartStore) Revoke(id string) error {
+	if err := s.requireAdmin(); err != nil {
+		return err
+	}
+	objectID, email, ok := splitStalwartID(id)
 	if !ok {
 		return fmt.Errorf("app password not found: %s", id)
 	}
-
-	secrets, found, err := s.getPrincipalSecrets(record.Email)
-	if err != nil {
-		return fmt.Errorf("get principal: %w", err)
-	}
-	if !found {
-		return fmt.Errorf("principal not found: %s", record.Email)
-	}
-
-	filtered := make([]string, 0, len(secrets))
-	for _, sec := range secrets {
-		if sec != record.HashedPassword {
-			filtered = append(filtered, sec)
-		}
-	}
-
-	if err := s.patchPrincipalSecrets(record.Email, filtered); err != nil {
-		return fmt.Errorf("update principal secrets: %w", err)
-	}
-
-	delete(s.records, id)
-	s.saveMetadataLocked()
-
-	return nil
+	return s.destroy(email, objectID)
 }
 
+// Verify reports whether Stalwart accepts plainPassword for email. Stalwart
+// does not say which credential matched, so the account's own password
+// verifies too.
 func (s *StalwartStore) Verify(email, plainPassword string) (bool, error) {
-	passwords, err := s.List(email)
-	if err != nil {
-		return false, fmt.Errorf("list passwords: %w", err)
-	}
-
-	for _, pw := range passwords {
-		if VerifyPassword(plainPassword, pw.HashedPassword) {
-			return true, nil
+	if _, err := s.session(email, plainPassword); err != nil {
+		if errors.Is(err, errStalwartUnauthorized) {
+			return false, nil
 		}
+		return false, err
 	}
-
-	return false, nil
+	return true, nil
 }

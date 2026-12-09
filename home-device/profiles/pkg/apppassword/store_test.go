@@ -5,77 +5,208 @@ package apppassword
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
+// mockStalwartServer stands in for Stalwart 1.x: a JMAP session endpoint
+// and x:AppPassword/get and /set, with master-user sign-in
+// ("user%admin" plus the admin's password).
 type mockStalwartServer struct {
-	mu          sync.Mutex
-	principals  map[string][]string
-	getCount    int
-	patchCount  int
-	lastPatchOp []stalwartPatchOp
+	mu         sync.Mutex
+	adminUser  string
+	adminPass  string
+	accounts   map[string]*mockStalwartAccount // by email
+	nextID     int
+	maxPerUser int
+	calls      []string
+}
+
+type mockStalwartAccount struct {
+	id           string
+	password     string
+	appPasswords map[string]mockStalwartAppPassword
+}
+
+type mockStalwartAppPassword struct {
+	description string
+	secret      string
+	createdAt   time.Time
+}
+
+func newMockStalwartServer(emails ...string) *mockStalwartServer {
+	m := &mockStalwartServer{
+		adminUser: "admin@example.com",
+		adminPass: "secret",
+		accounts:  map[string]*mockStalwartAccount{},
+	}
+	for i, email := range append([]string{"admin@example.com"}, emails...) {
+		m.accounts[email] = &mockStalwartAccount{
+			id:           fmt.Sprintf("acct%d", i),
+			password:     "account-password",
+			appPasswords: map[string]mockStalwartAppPassword{},
+		}
+	}
+	m.accounts["admin@example.com"].password = m.adminPass
+	return m
+}
+
+// authenticate returns the email of the account the request acts on.
+func (m *mockStalwartServer) authenticate(r *http.Request) (string, bool) {
+	user, pass, ok := r.BasicAuth()
+	if !ok {
+		return "", false
+	}
+	if target, impersonator, found := strings.Cut(user, "%"); found {
+		if impersonator != m.adminUser || pass != m.adminPass {
+			return "", false
+		}
+		_, exists := m.accounts[target]
+		return target, exists
+	}
+	acct, exists := m.accounts[user]
+	if !exists {
+		return "", false
+	}
+	if pass == acct.password {
+		return user, true
+	}
+	for _, ap := range acct.appPasswords {
+		if pass == ap.secret {
+			return user, true
+		}
+	}
+	return "", false
 }
 
 func (m *mockStalwartServer) handler(t *testing.T) http.Handler {
 	t.Helper()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, pass, ok := r.BasicAuth()
-		if !ok || user != "admin" || pass != "secret" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-
-		if !strings.HasPrefix(r.URL.Path, "/api/principal/") {
-			http.NotFound(w, r)
-			return
-		}
-		email := strings.TrimPrefix(r.URL.Path, "/api/principal/")
-
 		m.mu.Lock()
 		defer m.mu.Unlock()
 
-		secrets, exists := m.principals[email]
-		if !exists {
-			http.NotFound(w, r)
+		email, ok := m.authenticate(r)
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		acct := m.accounts[email]
 
-		switch r.Method {
-		case http.MethodGet:
-			m.getCount++
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/jmap/session":
+			m.calls = append(m.calls, "session")
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": map[string]any{
-					"type":    "individual",
-					"name":    email,
-					"secrets": secrets,
-				},
+				"accounts":        map[string]any{acct.id: map[string]any{"name": email}},
+				"primaryAccounts": map[string]string{"urn:stalwart:jmap": acct.id},
 			})
-		case http.MethodPatch:
-			m.patchCount++
-			var ops []stalwartPatchOp
-			if err := json.NewDecoder(r.Body).Decode(&ops); err != nil {
+		case r.Method == http.MethodPost && r.URL.Path == "/jmap/":
+			var req struct {
+				Using       []string `json:"using"`
+				MethodCalls [][3]json.RawMessage
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			m.lastPatchOp = ops
-			for _, op := range ops {
-				if op.Action == "set" && op.Field == "secrets" {
-					m.principals[email] = append([]string(nil), op.Value...)
+			if !slices.Contains(req.Using, "urn:stalwart:jmap") || len(req.MethodCalls) != 1 {
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			var method string
+			_ = json.Unmarshal(req.MethodCalls[0][0], &method)
+			var args map[string]json.RawMessage
+			_ = json.Unmarshal(req.MethodCalls[0][1], &args)
+			m.calls = append(m.calls, method)
+
+			var accountID string
+			_ = json.Unmarshal(args["accountId"], &accountID)
+			var result any
+			if accountID != acct.id {
+				method, result = "error", map[string]string{"type": "forbidden"}
+			} else {
+				result = m.handleMethod(method, args, acct)
+				if errResult, isErr := result.(mockMethodError); isErr {
+					method, result = "error", map[string]string{"type": string(errResult)}
 				}
 			}
-			w.WriteHeader(http.StatusOK)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"methodResponses": []any{[]any{method, result, "0"}},
+			})
 		default:
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			http.NotFound(w, r)
 		}
 	})
+}
+
+type mockMethodError string
+
+func (m *mockStalwartServer) handleMethod(method string, args map[string]json.RawMessage, acct *mockStalwartAccount) any {
+	switch method {
+	case "x:AppPassword/get":
+		list := []map[string]any{}
+		for id, ap := range acct.appPasswords {
+			list = append(list, map[string]any{
+				"id":          id,
+				"description": ap.description,
+				"createdAt":   ap.createdAt.UTC().Format(time.RFC3339),
+			})
+		}
+		return map[string]any{"accountId": acct.id, "list": list, "notFound": []string{}}
+	case "x:AppPassword/set":
+		created := map[string]any{}
+		notCreated := map[string]any{}
+		destroyed := []string{}
+		notDestroyed := map[string]any{}
+
+		var create map[string]map[string]json.RawMessage
+		_ = json.Unmarshal(args["create"], &create)
+		for key, obj := range create {
+			var description string
+			_ = json.Unmarshal(obj["description"], &description)
+			if description == "" {
+				notCreated[key] = map[string]string{"type": "invalidProperties"}
+				continue
+			}
+			if m.maxPerUser > 0 && len(acct.appPasswords) >= m.maxPerUser {
+				notCreated[key] = map[string]string{"type": "overQuota", "description": "too many app passwords"}
+				continue
+			}
+			m.nextID++
+			id := fmt.Sprintf("ap%d", m.nextID)
+			secret := fmt.Sprintf("app_secret%d", m.nextID)
+			createdAt := time.Date(2026, 12, 9, 12, 0, m.nextID, 0, time.UTC)
+			acct.appPasswords[id] = mockStalwartAppPassword{description: description, secret: secret, createdAt: createdAt}
+			created[key] = map[string]any{"id": id, "secret": secret, "createdAt": createdAt.Format(time.RFC3339)}
+		}
+
+		var destroy []string
+		_ = json.Unmarshal(args["destroy"], &destroy)
+		for _, id := range destroy {
+			if _, ok := acct.appPasswords[id]; !ok {
+				notDestroyed[id] = map[string]string{"type": "notFound"}
+				continue
+			}
+			delete(acct.appPasswords, id)
+			destroyed = append(destroyed, id)
+		}
+		return map[string]any{
+			"accountId": acct.id, "created": created, "notCreated": notCreated,
+			"destroyed": destroyed, "notDestroyed": notDestroyed,
+		}
+	default:
+		return mockMethodError("unknownMethod")
+	}
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -94,96 +225,89 @@ func newTestClient(h http.Handler) *http.Client {
 	}
 }
 
-func TestStalwartStoreLifecycle(t *testing.T) {
-	primarySecret := "$2a$12$existingprimarysecrethash"
-	mock := &mockStalwartServer{
-		principals: map[string][]string{
-			"alice@example.com": {primarySecret},
-		},
-	}
-	client := newTestClient(mock.handler(t))
-
-	metaPath := filepath.Join(t.TempDir(), "stalwart-app-passwords.json")
-	store := &StalwartStore{
+func newMockStalwartStore(t *testing.T, mock *mockStalwartServer) *StalwartStore {
+	t.Helper()
+	return NewStalwartStoreWithConfig(StalwartConfig{
 		BaseURL:       "http://stalwart.test",
-		AdminUser:     "admin",
-		AdminPassword: "secret",
-		MetadataPath:  metaPath,
-		Client:        client,
-	}
+		AdminUser:     mock.adminUser,
+		AdminPassword: mock.adminPass,
+		Client:        newTestClient(mock.handler(t)),
+	})
+}
 
+// createForTest makes an app password the way the store expects: through
+// Issue when the mail server generates the secret, else through Create.
+func createForTest(t *testing.T, store Store, email, deviceName string) (*AppPassword, string) {
+	t.Helper()
+	if issuer, ok := store.(SecretIssuer); ok {
+		ap, secret, err := issuer.Issue(email, deviceName)
+		if err != nil {
+			t.Fatalf("Issue(%s): %v", email, err)
+		}
+		return ap, secret
+	}
 	plain, err := GenerateAppPassword()
 	if err != nil {
 		t.Fatalf("GenerateAppPassword: %v", err)
 	}
-
-	created, err := store.Create("alice@example.com", "iPhone 15", plain)
+	ap, err := store.Create(email, deviceName, plain)
 	if err != nil {
-		t.Fatalf("Create: %v", err)
+		t.Fatalf("Create(%s): %v", email, err)
 	}
-	if created.ID == "" {
-		t.Fatal("expected non-empty ID")
-	}
-	if strings.HasPrefix(created.HashedPassword, "$app$") {
-		t.Fatalf("unexpected $app$ prefix in hash: %s", created.HashedPassword)
-	}
-	if !VerifyPassword(plain, created.HashedPassword) {
-		t.Fatal("created HashedPassword does not verify against plain password")
+	return ap, plain
+}
+
+func TestStalwartStoreLifecycle(t *testing.T) {
+	mock := newMockStalwartServer("alice@example.com")
+	store := newMockStalwartStore(t, mock)
+
+	if _, err := store.Create("alice@example.com", "iPhone 15", "AAAA-BBBB-CCCC-DDDD"); !errors.Is(err, ErrServerIssuedSecret) {
+		t.Fatalf("Create err = %v, want ErrServerIssuedSecret", err)
 	}
 
-	// Verify Stalwart received GET + PATCH with preserved primary secret and raw bcrypt hash.
+	created, secret, err := store.Issue("alice@example.com", "iPhone 15")
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if secret == "" || created.HashedPassword != "" {
+		t.Fatalf("Issue returned secret %q and hash %q, want a secret and no hash", secret, created.HashedPassword)
+	}
+	if created.Email != "alice@example.com" || created.DeviceName != "iPhone 15" || created.CreatedAt.IsZero() {
+		t.Fatalf("unexpected created record: %+v", created)
+	}
+
+	// The app password lives in Stalwart on Alice's account, made through
+	// the administrator's master-user sign-in.
 	mock.mu.Lock()
-	secrets := append([]string(nil), mock.principals["alice@example.com"]...)
-	patchOps := append([]stalwartPatchOp(nil), mock.lastPatchOp...)
+	stored := mock.accounts["alice@example.com"].appPasswords
+	adminStored := len(mock.accounts["admin@example.com"].appPasswords)
 	mock.mu.Unlock()
-
-	if len(secrets) != 2 || secrets[0] != primarySecret || secrets[1] != created.HashedPassword {
-		t.Fatalf("unexpected principal secrets after Create: %#v", secrets)
-	}
-	if len(patchOps) != 1 || patchOps[0].Action != "set" || patchOps[0].Field != "secrets" {
-		t.Fatalf("unexpected PATCH payload: %#v", patchOps)
+	if len(stored) != 1 || adminStored != 0 {
+		t.Fatalf("app passwords: alice %d, admin %d; want 1 and 0", len(stored), adminStored)
 	}
 
-	// List using a fresh store instance backed by the same MetadataPath.
-	reloaded := &StalwartStore{
-		BaseURL:       "http://stalwart.test",
-		AdminUser:     "admin",
-		AdminPassword: "secret",
-		MetadataPath:  metaPath,
-		Client:        client,
-	}
+	// A fresh store lists it from Stalwart; nothing is kept locally.
+	reloaded := newMockStalwartStore(t, mock)
 	listed, err := reloaded.List("alice@example.com")
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(listed) != 1 {
-		t.Fatalf("expected 1 listed app password, got %d", len(listed))
-	}
-	if listed[0].ID != created.ID || listed[0].DeviceName != "iPhone 15" {
-		t.Fatalf("unexpected listed entry: %+v", listed[0])
+	if len(listed) != 1 || listed[0].ID != created.ID || listed[0].DeviceName != "iPhone 15" {
+		t.Fatalf("unexpected list: %+v", listed)
 	}
 
-	// Verify works for valid and invalid passwords.
-	ok, err := reloaded.Verify("alice@example.com", plain)
+	ok, err := reloaded.Verify("alice@example.com", secret)
 	if err != nil || !ok {
-		t.Fatalf("Verify valid password = (%v, %v), want (true, nil)", ok, err)
+		t.Fatalf("Verify valid secret = (%v, %v), want (true, nil)", ok, err)
 	}
-	ok, err = reloaded.Verify("alice@example.com", "WRONG-PASS-WORD-1234")
+	ok, err = reloaded.Verify("alice@example.com", "app_wrong")
 	if err != nil || ok {
-		t.Fatalf("Verify invalid password = (%v, %v), want (false, nil)", ok, err)
+		t.Fatalf("Verify wrong secret = (%v, %v), want (false, nil)", ok, err)
 	}
 
-	// Revoke removes the app password from Stalwart secrets while keeping primarySecret.
 	if err := reloaded.Revoke(created.ID); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
-	mock.mu.Lock()
-	secretsAfter := append([]string(nil), mock.principals["alice@example.com"]...)
-	mock.mu.Unlock()
-	if len(secretsAfter) != 1 || secretsAfter[0] != primarySecret {
-		t.Fatalf("expected only primarySecret after Revoke, got %#v", secretsAfter)
-	}
-
 	listedAfter, err := reloaded.List("alice@example.com")
 	if err != nil {
 		t.Fatalf("List after Revoke: %v", err)
@@ -191,9 +315,58 @@ func TestStalwartStoreLifecycle(t *testing.T) {
 	if len(listedAfter) != 0 {
 		t.Fatalf("expected 0 app passwords after Revoke, got %d", len(listedAfter))
 	}
+	ok, err = reloaded.Verify("alice@example.com", secret)
+	if err != nil || ok {
+		t.Fatalf("Verify revoked secret = (%v, %v), want (false, nil)", ok, err)
+	}
 
 	if err := reloaded.Revoke(created.ID); err == nil {
 		t.Fatal("expected error revoking already-revoked ID")
+	}
+	if err := reloaded.Revoke("no-separator"); err == nil {
+		t.Fatal("expected error revoking a malformed ID")
+	}
+}
+
+func TestStalwartStoreAdminOwnAccountUsesPlainSignIn(t *testing.T) {
+	mock := newMockStalwartServer()
+	store := newMockStalwartStore(t, mock)
+
+	if _, _, err := store.Issue("admin@example.com", "Laptop"); err != nil {
+		t.Fatalf("Issue for the administrator: %v", err)
+	}
+	mock.mu.Lock()
+	n := len(mock.accounts["admin@example.com"].appPasswords)
+	mock.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("admin app passwords = %d, want 1", n)
+	}
+}
+
+func TestStalwartStoreReportsServerRefusals(t *testing.T) {
+	mock := newMockStalwartServer("alice@example.com")
+	mock.maxPerUser = 1
+	store := newMockStalwartStore(t, mock)
+
+	if _, _, err := store.Issue("alice@example.com", "Phone"); err != nil {
+		t.Fatalf("first Issue: %v", err)
+	}
+	if _, _, err := store.Issue("alice@example.com", "Tablet"); err == nil || !strings.Contains(err.Error(), "overQuota") {
+		t.Fatalf("second Issue err = %v, want overQuota", err)
+	}
+
+	if _, err := store.List("nobody@example.com"); err == nil || !strings.Contains(err.Error(), "refused the administrator's sign-in") {
+		t.Fatalf("List unknown account err = %v, want a refused sign-in", err)
+	}
+
+	wrongAdmin := newMockStalwartStore(t, mock)
+	wrongAdmin.AdminPassword = "wrong"
+	if _, err := wrongAdmin.List("alice@example.com"); err == nil {
+		t.Fatal("expected error with a wrong administrator password")
+	}
+
+	if _, err := store.List("odd%name@example.com"); err == nil {
+		t.Fatal("expected error for an address containing %")
 	}
 }
 
@@ -202,10 +375,13 @@ func TestStalwartStoreRequiresCredentials(t *testing.T) {
 	if _, err := store.Create("alice@example.com", "Mac", "AAAA-BBBB-CCCC-DDDD"); err == nil {
 		t.Fatal("expected error when credentials are missing")
 	}
+	if _, _, err := store.Issue("alice@example.com", "Mac"); err == nil {
+		t.Fatal("expected error when credentials are missing")
+	}
 	if _, err := store.List("alice@example.com"); err == nil {
 		t.Fatal("expected error when credentials are missing")
 	}
-	if err := store.Revoke("some-id"); err == nil {
+	if err := store.Revoke("ap1:alice@example.com"); err == nil {
 		t.Fatal("expected error when credentials are missing")
 	}
 }
@@ -349,7 +525,6 @@ func TestNewStalwartStoreWithConfigIgnoresEnv(t *testing.T) {
 		BaseURL:       "http://explicit.example.test",
 		AdminUser:     "explicit-user",
 		AdminPassword: "explicit-pass",
-		MetadataPath:  filepath.Join(t.TempDir(), "stalwart.json"),
 	})
 
 	if store.BaseURL != "http://explicit.example.test" {
@@ -400,22 +575,15 @@ func TestStoreContract(t *testing.T) {
 		{
 			name: "stalwart",
 			openStore: func(t *testing.T) func() (Store, error) {
-				mock := &mockStalwartServer{
-					principals: map[string][]string{
-						"alice@example.com": {"$2a$12$primary"},
-						"bob@example.com":   {"$2a$12$primary"},
-					},
-				}
+				mock := newMockStalwartServer("alice@example.com", "bob@example.com")
 				client := newTestClient(mock.handler(t))
-				metaPath := filepath.Join(t.TempDir(), "stalwart-app-passwords.json")
 				return func() (Store, error) {
 					return Open(Config{
 						Backend: "stalwart",
 						Stalwart: StalwartConfig{
 							BaseURL:       "http://stalwart.test",
-							AdminUser:     "admin",
-							AdminPassword: "secret",
-							MetadataPath:  metaPath,
+							AdminUser:     mock.adminUser,
+							AdminPassword: mock.adminPass,
 							Client:        client,
 						},
 					})
@@ -441,27 +609,12 @@ func TestStoreContract(t *testing.T) {
 				t.Fatalf("expected 0 initial passwords, got %d", len(initial))
 			}
 
-			plainA, err := GenerateAppPassword()
-			if err != nil {
-				t.Fatalf("GenerateAppPassword A: %v", err)
-			}
-			plainB, err := GenerateAppPassword()
-			if err != nil {
-				t.Fatalf("GenerateAppPassword B: %v", err)
-			}
-
-			apA, err := store.Create("alice@example.com", "Phone", plainA)
-			if err != nil {
-				t.Fatalf("Create A: %v", err)
-			}
+			apA, plainA := createForTest(t, store, "alice@example.com", "Phone")
 			if apA.ID == "" || apA.Email != "alice@example.com" || apA.DeviceName != "Phone" {
 				t.Fatalf("unexpected created record A: %+v", apA)
 			}
 
-			apB, err := store.Create("bob@example.com", "Laptop", plainB)
-			if err != nil {
-				t.Fatalf("Create B: %v", err)
-			}
+			apB, plainB := createForTest(t, store, "bob@example.com", "Laptop")
 
 			// List isolates by email.
 			aliceList, err := store.List("alice@example.com")
