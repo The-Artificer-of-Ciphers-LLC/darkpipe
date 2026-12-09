@@ -27,6 +27,10 @@ type Capabilities struct {
 	CanList   bool
 	CanDelete bool
 	Types     map[string]bool
+	// RecordSets is true when the provider stores every value of one name and
+	// type as a single record set (as Route53 does), so an update replaces all
+	// of those values at once and a create fails if the set already exists.
+	RecordSets bool
 }
 
 // ZoneClient is a DNS provider client bound to a specific domain and zone ID.

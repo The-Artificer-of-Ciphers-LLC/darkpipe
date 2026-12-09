@@ -356,6 +356,11 @@ func runFullSetup(ctx context.Context, dnsCfg *config.DNSConfig) error {
 					fmt.Printf("  - %s %s %s (%s, retryable=%t)\n", r.Action, r.RecordType, r.Name, r.ReasonCode, r.Retryable)
 				}
 			}
+			for _, r := range applyRes.Records {
+				if r.ReasonCode == setupmodule.ReasonExistingRecordConflict {
+					color.Yellow("  Left for you: %s %s: %s", r.RecordType, r.Name, r.Reason)
+				}
+			}
 		}
 	}
 
