@@ -285,7 +285,7 @@ Preview the records. This changes nothing in your DNS, but it does write two thi
   --dkim-key-dir dkim
 ```
 
-It lists MX, A, SPF, DKIM, DMARC, mail SRV and autoconfig/autodiscover records. Pass the same `--dkim-key-dir dkim` on every run, so `--apply` publishes the key you just made instead of creating a new one (the default, `/etc/darkpipe/dkim`, needs root). Note the DKIM selector it prints (for example `darkpipe-2026q4`) and put it in `home-device/.env` as `DKIM_SELECTOR`.
+It lists MX, A, SPF, DKIM, DMARC and autoconfig/autodiscover records. If your mail apps will reach the home device by a name outside your home network, add `--mail-hostname` with that name to get mail SRV records too. Pass the same `--dkim-key-dir dkim` on every run, so `--apply` publishes the key you just made instead of creating a new one (the default, `/etc/darkpipe/dkim`, needs root). Note the DKIM selector it prints (for example `darkpipe-2026q4`) and put it in `home-device/.env` as `DKIM_SELECTOR`.
 
 Apply the records. The tool detects your DNS provider from the domain's NS records: Cloudflare needs a token, Route53 needs standard AWS credentials, and any other provider means adding the printed records by hand.
 

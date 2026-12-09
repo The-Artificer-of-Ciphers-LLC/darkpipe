@@ -33,6 +33,10 @@ type PlanInput struct {
 	DMARCPolicy        string
 	DMARCRUA           string
 	DMARCRUF           string
+	// MailHostname is the name mail apps use for IMAP (993) and submission
+	// (587), usually the home device's MAIL_HOSTNAME. SRV records are only
+	// generated when it is set, because the relay serves neither port.
+	MailHostname string
 }
 
 type ApplyOptions struct {
@@ -44,6 +48,9 @@ type ValidateInput struct {
 	RelayHostname      string
 	RelayIP            string
 	DKIMSelectorPrefix string
+	// MailHostname, when set, turns on the SRV checks and requires the SRV
+	// targets to be this name. When empty the SRV checks are skipped.
+	MailHostname string
 }
 
 type RotateInput struct {
@@ -101,18 +108,28 @@ var ErrRotationNotDue = errors.New("DKIM rotation not due (still in same quarter
 
 // Validator validates DNS records for a domain.
 type Validator interface {
-	Validate(ctx context.Context, domain, relayIP, relayHostname, selector string) (*ValidateResult, error)
+	Validate(ctx context.Context, domain, relayIP, relayHostname, mailHostname, selector string) (*ValidateResult, error)
 }
 
 type defaultValidator struct {
 	servers []string
 }
 
-func (v defaultValidator) Validate(ctx context.Context, domain, relayIP, relayHostname, selector string) (*ValidateResult, error) {
+func (v defaultValidator) Validate(ctx context.Context, domain, relayIP, relayHostname, mailHostname, selector string) (*ValidateResult, error) {
 	checker := validator.NewChecker(v.servers)
 	report := checker.CheckAll(ctx, domain, relayIP, relayHostname, selector)
 	ptrResult := validator.CheckPTR(ctx, relayIP, relayHostname)
-	srvResult := checker.CheckSRV(ctx, domain)
+	var srvResult validator.CheckResult
+	if mailHostname == "" {
+		srvResult = validator.CheckResult{
+			RecordType: "SRV",
+			Name:       fmt.Sprintf("_imaps._tcp.%s and _submission._tcp.%s", domain, domain),
+			Actual:     "Skipped: pass --mail-hostname to check SRV records",
+			Pass:       true,
+		}
+	} else {
+		srvResult = checker.CheckSRV(ctx, domain, mailHostname)
+	}
 	cnameResult := checker.CheckAutodiscoverCNAMEs(ctx, domain, relayHostname)
 
 	return &ValidateResult{
@@ -244,8 +261,10 @@ func (m *DefaultModule) Plan(ctx context.Context, in PlanInput) (*Plan, *rsa.Pri
 			RUF:    in.DMARCRUF,
 		}),
 		MX:                 records.GenerateMX(in.Domain, in.RelayHostname, 10),
-		SRV:                records.GenerateSRVRecords(in.Domain, in.RelayHostname),
 		AutodiscoverCNAMEs: records.GenerateAutodiscoverCNAME(in.Domain, in.RelayHostname),
+	}
+	if in.MailHostname != "" {
+		allRecords.SRV = records.GenerateSRVRecords(in.Domain, in.MailHostname)
 	}
 
 	return &Plan{
@@ -302,7 +321,7 @@ func (m *DefaultModule) Validate(ctx context.Context, in ValidateInput) (*Valida
 		prefix = "darkpipe"
 	}
 	selector := dkim.GenerateSelector(prefix, m.deps.Now())
-	return m.deps.Validator.Validate(ctx, in.Domain, in.RelayIP, in.RelayHostname, selector)
+	return m.deps.Validator.Validate(ctx, in.Domain, in.RelayIP, in.RelayHostname, in.MailHostname, selector)
 }
 
 func (m *DefaultModule) RotateDKIM(ctx context.Context, in RotateInput) (*RotateResult, error) {
@@ -440,5 +459,3 @@ func flattenRecords(plan *Plan) []provider.Record {
 	}
 	return recs
 }
-
-

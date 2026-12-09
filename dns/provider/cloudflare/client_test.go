@@ -1,7 +1,6 @@
 // Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-
 package cloudflare
 
 import (
@@ -79,3 +78,37 @@ func TestClient_Name(t *testing.T) {
 
 // Mock-based tests for SPF duplicate detection would go here
 // For now, we verify the logic structure is sound by reviewing the code
+
+func TestSRVParam(t *testing.T) {
+	p, err := srvParam(provider.Record{Type: "SRV", Name: "_imaps._tcp.example.com", Content: "0 1 993 imap.example.com.", TTL: 300})
+	if err != nil {
+		t.Fatalf("srvParam failed: %v", err)
+	}
+	d := p.Data.Value
+	if d.Priority.Value != 0 || d.Weight.Value != 1 || d.Port.Value != 993 || d.Target.Value != "imap.example.com" {
+		t.Fatalf("unexpected SRV data: %+v", d)
+	}
+	if p.Name.Value != "_imaps._tcp.example.com" || p.Type.Value != "SRV" {
+		t.Fatalf("unexpected SRV record: %+v", p)
+	}
+
+	p, err = srvParam(provider.Record{Type: "SRV", Name: "_imap._tcp.example.com", Content: "10 0 143 .", TTL: 300})
+	if err != nil {
+		t.Fatalf("srvParam failed: %v", err)
+	}
+	if p.Data.Value.Target.Value != "." {
+		t.Fatalf("expected the null target to stay \".\", got %q", p.Data.Value.Target.Value)
+	}
+
+	for _, bad := range []string{"0 1 993", "0 1 99999 x.example.com", "a 1 993 x.example.com"} {
+		if _, err := srvParam(provider.Record{Type: "SRV", Content: bad}); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+}
+
+func TestCapabilities_SupportsSRV(t *testing.T) {
+	if !(&Client{}).Capabilities().Types["SRV"] {
+		t.Fatal("expected Cloudflare client to support SRV records")
+	}
+}

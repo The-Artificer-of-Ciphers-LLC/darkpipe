@@ -19,13 +19,15 @@ import (
 type mockValidator struct {
 	gotDomain   string
 	gotSelector string
+	gotMailHost string
 	res         *ValidateResult
 	err         error
 }
 
-func (v *mockValidator) Validate(ctx context.Context, domain, relayIP, relayHostname, selector string) (*ValidateResult, error) {
+func (v *mockValidator) Validate(ctx context.Context, domain, relayIP, relayHostname, mailHostname, selector string) (*ValidateResult, error) {
 	v.gotDomain = domain
 	v.gotSelector = selector
+	v.gotMailHost = mailHostname
 	return v.res, v.err
 }
 
@@ -226,3 +228,54 @@ func TestModule_SendAuthTest_InjectsAuthTester(t *testing.T) {
 }
 
 var _ provider.ZoneClient = (*mockZoneClient)(nil)
+
+func TestModule_Plan_SRVOnlyWithMailHostname(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	m := New(Dependencies{Now: func() time.Time { return fixedNow }})
+	in := PlanInput{
+		Domain:        "example.com",
+		RelayHostname: "relay.example.com",
+		RelayIP:       "203.0.113.10",
+		DKIMKeyDir:    t.TempDir(),
+		DKIMKeyBits:   2048,
+		DMARCPolicy:   "none",
+	}
+
+	plan, _, err := m.Plan(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Plan failed: %v", err)
+	}
+	if len(plan.Records.SRV) != 0 {
+		t.Fatalf("expected no SRV records without a mail hostname, got %+v", plan.Records.SRV)
+	}
+
+	in.MailHostname = "imap.example.com"
+	plan, _, err = m.Plan(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Plan failed: %v", err)
+	}
+	if len(plan.Records.SRV) != 3 {
+		t.Fatalf("expected 3 SRV records, got %+v", plan.Records.SRV)
+	}
+	for _, s := range plan.Records.SRV {
+		if s.Target != "imap.example.com" && s.Target != "." {
+			t.Fatalf("SRV %s.%s targets %q, want imap.example.com", s.Service, s.Proto, s.Target)
+		}
+	}
+}
+
+func TestModule_Validate_PassesMailHostname(t *testing.T) {
+	mv := &mockValidator{res: &ValidateResult{AllPassed: true}}
+	m := New(Dependencies{Validator: mv, Now: time.Now})
+	if _, err := m.Validate(context.Background(), ValidateInput{
+		Domain:        "example.com",
+		RelayHostname: "relay.example.com",
+		RelayIP:       "203.0.113.10",
+		MailHostname:  "imap.example.com",
+	}); err != nil {
+		t.Fatalf("Validate failed: %v", err)
+	}
+	if mv.gotMailHost != "imap.example.com" {
+		t.Fatalf("expected mail hostname to reach the validator, got %q", mv.gotMailHost)
+	}
+}

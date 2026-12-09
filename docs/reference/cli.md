@@ -24,6 +24,7 @@ See the [Quick Start](../../README.md#quick-start) for where these tools fit in 
 | `--domain` | *(required)* | Primary mail domain, e.g. `example.com` |
 | `--relay-hostname` | *(required)* | Cloud relay FQDN, e.g. `relay.example.com` |
 | `--relay-ip` | *(required)* | Cloud relay public IPv4 address |
+| `--mail-hostname` | *(empty)* | Name mail apps use for IMAP (993) and submission (587), usually the home device's `MAIL_HOSTNAME`. Set it only if that name is reachable from where your apps connect. When set, the SRV records are generated and validated against it; when empty, they are left out and the SRV check is skipped |
 | `--apply` | `false` | Create the records via the detected DNS provider. Without it, the run is a dry-run |
 | `--validate-only` | `false` | Only check existing records; do not generate or apply |
 | `--rotate-dkim` | `false` | Generate a new DKIM key pair with a new selector and print the new record |
@@ -75,14 +76,14 @@ Records in the plan:
 | SPF (TXT) | `example.com.` | `v=spf1 ip4:<relay-ip> -all` |
 | DKIM (TXT) | `<selector>._domainkey.example.com.` | `v=DKIM1; k=rsa; p=<public key>` |
 | DMARC (TXT) | `_dmarc.example.com.` | `v=DMARC1; p=<policy>; sp=quarantine` plus `rua`/`ruf` when set |
-| SRV | `_imaps._tcp.example.com.`, `_imap._tcp.example.com.`, `_submission._tcp.example.com.` | point at the relay hostname per RFC 6186; the `_imap` record has weight 0 (service unavailable — DarkPipe is TLS-only) |
+| SRV | `_imaps._tcp.example.com.`, `_imap._tcp.example.com.`, `_submission._tcp.example.com.` | only with `--mail-hostname`; point at that name per RFC 6186, because the relay serves neither IMAP nor submission. The `_imap` record has target `.` (service unavailable — DarkPipe is TLS-only) |
 | CNAME | `autoconfig.example.com.`, `autodiscover.example.com.` | target the relay hostname (Thunderbird/Outlook autodiscovery) |
 
 The DKIM private key is written to `--dkim-key-dir` as `<selector>.private.pem` (mode 0600). Copy it to the home device and install it for Rspamd signing — see [DKIM signing](../security.md#dkim).
 
 ### Mode: validate
 
-Checks the live zone against the expected records (SPF, DKIM, DMARC, MX, SRV, autodiscover CNAMEs, plus the PTR/reverse-DNS record):
+Checks the live zone against the expected records (SPF, DKIM, DMARC, MX, autodiscover CNAMEs and the PTR/reverse-DNS record, plus SRV when you pass `--mail-hostname`):
 
 ```
 dns-setup --domain example.com --relay-hostname relay.example.com --relay-ip 203.0.113.10 --validate-only

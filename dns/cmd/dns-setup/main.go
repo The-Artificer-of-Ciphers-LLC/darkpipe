@@ -1,7 +1,6 @@
 // Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-
 package main
 
 import (
@@ -26,6 +25,7 @@ var (
 	domain        = flag.String("domain", "", "Domain to configure (required)")
 	relayHostname = flag.String("relay-hostname", "", "Cloud relay FQDN (required)")
 	relayIP       = flag.String("relay-ip", "", "Cloud relay public IP (required)")
+	mailHostname  = flag.String("mail-hostname", "", "Name mail apps use for IMAP and submission, usually the home device's MAIL_HOSTNAME (optional; enables SRV records)")
 
 	// Mode flags
 	apply            = flag.Bool("apply", false, "Actually create DNS records (dry-run by default)")
@@ -37,9 +37,9 @@ var (
 	verboseOutput    = flag.Bool("verbose", false, "Verbose output (include per-record apply details)")
 
 	// DKIM flags
-	dkimKeyDir        = flag.String("dkim-key-dir", "/etc/darkpipe/dkim", "DKIM key storage location")
+	dkimKeyDir         = flag.String("dkim-key-dir", "/etc/darkpipe/dkim", "DKIM key storage location")
 	dkimSelectorPrefix = flag.String("dkim-selector-prefix", "darkpipe", "DKIM selector prefix")
-	dkimKeyBits       = flag.Int("dkim-key-bits", 2048, "DKIM key size in bits")
+	dkimKeyBits        = flag.Int("dkim-key-bits", 2048, "DKIM key size in bits")
 
 	// DMARC flags
 	dmarcPolicy = flag.String("dmarc-policy", "none", "DMARC policy (none/quarantine/reject)")
@@ -188,6 +188,7 @@ func runValidateOnly(ctx context.Context, dnsCfg *config.DNSConfig) error {
 		RelayHostname:      *relayHostname,
 		RelayIP:            *relayIP,
 		DKIMSelectorPrefix: *dkimSelectorPrefix,
+		MailHostname:       *mailHostname,
 	})
 	if err != nil {
 		return err
@@ -210,13 +211,13 @@ func runValidateOnly(ctx context.Context, dnsCfg *config.DNSConfig) error {
 			"timestamp":  report.Timestamp.Format(time.RFC3339),
 			"all_passed": allPassed,
 			"checks": map[string]interface{}{
-				"spf":               resultToJSON(findResult(report.Results, "SPF")),
-				"dkim":              resultToJSON(findResult(report.Results, "DKIM")),
-				"dmarc":             resultToJSON(findResult(report.Results, "DMARC")),
-				"mx":                resultToJSON(findResult(report.Results, "MX")),
-				"srv":               resultToJSON(srvResult),
+				"spf":                resultToJSON(findResult(report.Results, "SPF")),
+				"dkim":               resultToJSON(findResult(report.Results, "DKIM")),
+				"dmarc":              resultToJSON(findResult(report.Results, "DMARC")),
+				"mx":                 resultToJSON(findResult(report.Results, "MX")),
+				"srv":                resultToJSON(srvResult),
 				"autodiscover_cname": resultToJSON(cnameResult),
-				"ptr":   ptrResultToJSON(ptrResult),
+				"ptr":                ptrResultToJSON(ptrResult),
 			},
 		}
 		enc := json.NewEncoder(os.Stdout)
@@ -302,6 +303,7 @@ func runFullSetup(ctx context.Context, dnsCfg *config.DNSConfig) error {
 		DMARCPolicy:        *dmarcPolicy,
 		DMARCRUA:           *dmarcRua,
 		DMARCRUF:           *dmarcRuf,
+		MailHostname:       *mailHostname,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to build DNS plan: %w", err)
