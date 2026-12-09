@@ -107,6 +107,15 @@ func (q *MessageQueue) processSingle(ctx context.Context, deliver DeliverFunc, i
 			log.Printf("WARNING: Quarantined corrupted queued message %s: %v", id, err)
 			return nil
 		}
+		if errors.Is(err, ErrOverflowNotFound) {
+			log.Printf("WARNING: Missing overflow object for queued message %s (skipping): %v", id, err)
+			if q.snapshotPath != "" {
+				if snapErr := q.Snapshot(); snapErr != nil {
+					log.Printf("WARNING: Failed to update queue snapshot: %v", snapErr)
+				}
+			}
+			return nil
+		}
 		if errors.Is(err, ErrNotFound) {
 			// Message not found (might have been dequeued by another process)
 			return nil
@@ -146,6 +155,11 @@ func (q *MessageQueue) processSingle(ctx context.Context, deliver DeliverFunc, i
 		if overflow != nil {
 			if err := overflow.Delete(ctx, overflowKey); err != nil {
 				log.Printf("WARNING: Failed to delete overflow message %s from S3: %v", overflowKey, err)
+			}
+		}
+		if q.snapshotPath != "" {
+			if err := q.Snapshot(); err != nil {
+				log.Printf("WARNING: Failed to update queue snapshot: %v", err)
 			}
 		}
 	}

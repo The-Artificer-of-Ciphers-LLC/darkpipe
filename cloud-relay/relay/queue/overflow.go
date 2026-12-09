@@ -5,9 +5,11 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -16,6 +18,9 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
+
+// ErrOverflowNotFound is returned when an overflow object does not exist in S3.
+var ErrOverflowNotFound = errors.New("queue: overflow object not found")
 
 // ObjectStore defines the methods needed for overflow storage.
 // This allows testing queue overflow logic without requiring a real S3 connection.
@@ -73,7 +78,7 @@ func (s *OverflowStorage) Upload(ctx context.Context, messageID string, data []b
 	key := sanitizeMessageIDToKey(messageID)
 
 	// Upload to S3
-	_, err := s.client.PutObject(ctx, s.bucketName, key, strings.NewReader(string(data)), int64(len(data)), minio.PutObjectOptions{
+	_, err := s.client.PutObject(ctx, s.bucketName, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{
 		ContentType: "application/octet-stream",
 	})
 	if err != nil {
@@ -88,6 +93,9 @@ func (s *OverflowStorage) Download(ctx context.Context, key string) ([]byte, err
 	// Get object from S3
 	obj, err := s.client.GetObject(ctx, s.bucketName, key, minio.GetObjectOptions{})
 	if err != nil {
+		if isMinioNotFound(err) {
+			return nil, fmt.Errorf("%w: %v", ErrOverflowNotFound, err)
+		}
 		return nil, fmt.Errorf("get S3 object: %w", err)
 	}
 	defer obj.Close()
@@ -95,10 +103,18 @@ func (s *OverflowStorage) Download(ctx context.Context, key string) ([]byte, err
 	// Read all data
 	data, err := io.ReadAll(obj)
 	if err != nil {
+		if isMinioNotFound(err) {
+			return nil, fmt.Errorf("%w: %v", ErrOverflowNotFound, err)
+		}
 		return nil, fmt.Errorf("read S3 object: %w", err)
 	}
 
 	return data, nil
+}
+
+func isMinioNotFound(err error) bool {
+	resp := minio.ToErrorResponse(err)
+	return resp.Code == "NoSuchKey" || resp.Code == "NoSuchBucket" || resp.StatusCode == 404
 }
 
 // Delete removes a message from S3 after successful delivery.

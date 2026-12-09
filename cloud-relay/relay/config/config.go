@@ -38,7 +38,7 @@ type Config struct {
 	// Queue configuration (QUEUE-01, QUEUE-02, QUEUE-03)
 	QueueEnabled      bool   // QUEUE-03: false = reject when offline
 	QueueKeyPath      string // Path to age identity file for encryption
-	QueueMaxRAMBytes  int64  // Max RAM for queue (default 200MB)
+	QueueMaxRAMBytes  int64  // Max RAM for queue (default 64MB)
 	QueueMaxMessages  int    // Max messages in queue (default 10000)
 	QueueTTLHours     int    // Max age before purge (default 168 = 7 days)
 	QueueSnapshotPath string // Path for queue metadata snapshots
@@ -74,7 +74,7 @@ func LoadFromEnv() (*Config, error) {
 		EphemeralCheckInterval: time.Duration(getPositiveEnvInt64("RELAY_EPHEMERAL_CHECK_INTERVAL", 60)) * time.Second,
 		QueueEnabled:      getEnvBool("RELAY_QUEUE_ENABLED", true),                                 // Enabled by default
 		QueueKeyPath:      getEnv("RELAY_QUEUE_KEY_PATH", "/data/queue-keys/identity"),         // Default path
-		QueueMaxRAMBytes:  getEnvInt64("RELAY_QUEUE_MAX_RAM", 200*1024*1024),                   // 200MB
+		QueueMaxRAMBytes:  getEnvInt64("RELAY_QUEUE_MAX_RAM", 64*1024*1024),                    // 64MB
 		QueueMaxMessages:  getEnvInt("RELAY_QUEUE_MAX_MESSAGES", 10000),                        // 10k messages
 		QueueTTLHours:     getEnvInt("RELAY_QUEUE_TTL_HOURS", 168),                             // 7 days
 		QueueSnapshotPath: getEnv("RELAY_QUEUE_SNAPSHOT_PATH", "/data/queue-state/snapshot.json"), // Default path

@@ -175,6 +175,44 @@ func TestNewRelayRuntime_ClosesQueueAndRestoresSnapshot(t *testing.T) {
 	}
 }
 
+func TestNewRelayRuntime_RestoresWithoutSnapshotWhenOverflowEnabled(t *testing.T) {
+	tempDir := t.TempDir()
+	keyPath := filepath.Join(tempDir, "queue-state", "identity")
+	snapshotPath := filepath.Join(tempDir, "queue-state", "snapshot.json") // does not exist
+
+	overflow := &stubObjectStore{
+		objects: map[string][]byte{
+			"darkpipe/queue/corrupt": []byte("DPQ1\x00\x00\x00\x04bad!"),
+		},
+	}
+
+	cfg := testRelayConfig()
+	cfg.TransportType = "wireguard"
+	cfg.QueueEnabled = true
+	cfg.QueueKeyPath = keyPath
+	cfg.QueueSnapshotPath = snapshotPath
+	cfg.OverflowEnabled = true
+
+	runtime, err := newRelayRuntimeWithDeps(cfg, runtimeDeps{
+		overflow: overflow,
+		dialer: stubDialer{fn: func(context.Context) (net.Conn, error) {
+			return nil, errors.New("offline")
+		}},
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config) relayServer {
+			return &fakeRelayServer{}
+		},
+	})
+	if err != nil {
+		t.Fatalf("newRelayRuntimeWithDeps() error: %v", err)
+	}
+	defer runtime.Close()
+
+	// Startup should have scanned overflow even without snapshot.json and cleaned up the corrupted object
+	if len(overflow.deleted) != 1 || overflow.deleted[0] != "darkpipe/queue/corrupt" {
+		t.Errorf("expected startup RestoreContext to scan S3 and delete corrupted orphan, deleted=%v", overflow.deleted)
+	}
+}
+
 func TestNewRelayRuntime_StrictModeWarningsDoNotFailAssembly(t *testing.T) {
 	cfg := testRelayConfig()
 	cfg.StrictModeEnabled = true
@@ -330,7 +368,7 @@ func testRelayConfig() *config.Config {
 		MaxMessageBytes:  1024,
 		ReadTimeout:      time.Second,
 		WriteTimeout:     time.Second,
-		QueueMaxRAMBytes: 200 * 1024 * 1024,
+		QueueMaxRAMBytes: 64 * 1024 * 1024,
 		QueueMaxMessages: 10000,
 		QueueTTLHours:    168,
 	}
@@ -344,22 +382,49 @@ func (d stubDialer) DialContext(ctx context.Context) (net.Conn, error) {
 	return d.fn(ctx)
 }
 
-type stubObjectStore struct{}
-
-func (s *stubObjectStore) Upload(context.Context, string, []byte) (string, error) {
-	return "", nil
+type stubObjectStore struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+	deleted []string
 }
 
-func (s *stubObjectStore) Download(context.Context, string) ([]byte, error) {
-	return nil, nil
+func (s *stubObjectStore) Upload(_ context.Context, key string, data []byte) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.objects == nil {
+		s.objects = make(map[string][]byte)
+	}
+	s.objects[key] = append([]byte(nil), data...)
+	return key, nil
 }
 
-func (s *stubObjectStore) Delete(context.Context, string) error {
+func (s *stubObjectStore) Download(_ context.Context, key string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if data, ok := s.objects[key]; ok {
+		return append([]byte(nil), data...), nil
+	}
+	return nil, os.ErrNotExist
+}
+
+func (s *stubObjectStore) Delete(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.objects, key)
+	s.deleted = append(s.deleted, key)
 	return nil
 }
 
-func (s *stubObjectStore) List(context.Context, string) ([]string, error) {
-	return nil, nil
+func (s *stubObjectStore) List(_ context.Context, prefix string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var keys []string
+	for k := range s.objects {
+		if strings.HasPrefix(k, prefix) {
+			keys = append(keys, k)
+		}
+	}
+	return keys, nil
 }
 
 type fakeRelayServer struct {

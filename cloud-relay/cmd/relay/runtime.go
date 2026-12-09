@@ -336,11 +336,9 @@ func buildQueue(cfg *config.Config, overflow queue.ObjectStore) (*queue.MessageQ
 		return nil, fmt.Errorf("initialize message queue: %w", err)
 	}
 
-	if cfg.QueueSnapshotPath != "" {
-		if _, err := os.Stat(cfg.QueueSnapshotPath); err == nil {
-			if err := msgQueue.Restore(); err != nil {
-				log.Printf("WARNING: Failed to restore queue snapshot %s: %v", cfg.QueueSnapshotPath, err)
-			}
+	if cfg.QueueSnapshotPath != "" || overflow != nil {
+		if err := msgQueue.RestoreContext(context.Background()); err != nil {
+			log.Printf("WARNING: Failed to restore queue state: %v", err)
 		}
 	}
 

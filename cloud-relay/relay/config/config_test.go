@@ -247,8 +247,8 @@ func TestLoadFromEnv_QueueDefaults(t *testing.T) {
 	if cfg.QueueKeyPath != "/data/queue-keys/identity" {
 		t.Errorf("QueueKeyPath = %q, want default %q", cfg.QueueKeyPath, "/data/queue-keys/identity")
 	}
-	if cfg.QueueMaxRAMBytes != 200*1024*1024 {
-		t.Errorf("QueueMaxRAMBytes = %d, want default %d", cfg.QueueMaxRAMBytes, 200*1024*1024)
+	if cfg.QueueMaxRAMBytes != 64*1024*1024 {
+		t.Errorf("QueueMaxRAMBytes = %d, want default %d", cfg.QueueMaxRAMBytes, 64*1024*1024)
 	}
 	if cfg.QueueMaxMessages != 10000 {
 		t.Errorf("QueueMaxMessages = %d, want default %d", cfg.QueueMaxMessages, 10000)

@@ -15,6 +15,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -48,7 +49,7 @@ type QueuedMessage struct {
 // QueueConfig holds configuration for the message queue.
 type QueueConfig struct {
 	KeyPath      string      // Path to age identity file
-	MaxRAMBytes  int64       // Maximum RAM usage (default 200MB)
+	MaxRAMBytes  int64       // Maximum RAM usage (default 64MB)
 	MaxMessages  int         // Maximum number of messages (default 10000)
 	TTLHours     int         // Time-to-live in hours (default 168 = 7 days)
 	SnapshotPath string      // Path for queue metadata snapshots
@@ -62,12 +63,13 @@ type MessageQueue struct {
 	order           []string                  // FIFO ordering of message IDs
 	recipient       age.Recipient             // For encryption
 	identity        age.Identity              // For decryption
-	maxRAMBytes     int64
-	currentRAMBytes int64
-	snapshotPath    string
-	maxMessages     int
-	ttlHours        int
-	overflow        ObjectStore // S3-compatible overflow storage (nil if disabled)
+	maxRAMBytes          int64
+	currentRAMBytes      int64
+	currentInMemoryCount int
+	snapshotPath         string
+	maxMessages          int
+	ttlHours             int
+	overflow             ObjectStore // S3-compatible overflow storage (nil if disabled)
 }
 
 // NewMessageQueue creates a new encrypted message queue.
@@ -81,7 +83,7 @@ func NewMessageQueue(cfg QueueConfig) (*MessageQueue, error) {
 	// Set defaults
 	maxRAMBytes := cfg.MaxRAMBytes
 	if maxRAMBytes == 0 {
-		maxRAMBytes = 200 * 1024 * 1024 // 200MB default
+		maxRAMBytes = 64 * 1024 * 1024 // 64MB default
 	}
 
 	maxMessages := cfg.MaxMessages
@@ -136,8 +138,8 @@ func (q *MessageQueue) Enqueue(ctx context.Context, from string, to []string, da
 		return nil
 	}
 
-	// Check message count limit
-	if len(q.messages) >= q.maxMessages {
+	// Check message count limit when overflow is disabled
+	if q.currentInMemoryCount >= q.maxMessages && q.overflow == nil {
 		return ErrQueueFull
 	}
 
@@ -148,6 +150,56 @@ func (q *MessageQueue) Enqueue(ctx context.Context, from string, to []string, da
 	}
 
 	msgSize := int64(len(encrypted))
+	now := time.Now()
+
+	// Single message exceeding RAM cap goes directly to S3 overflow if enabled
+	if msgSize > q.maxRAMBytes {
+		if q.overflow == nil {
+			return ErrQueueFull
+		}
+
+		msg := &QueuedMessage{
+			ID:            msgID,
+			From:          from,
+			To:            to,
+			EnqueuedAt:    now,
+			EncryptedData: encrypted,
+			Checksum:      checksum,
+			Size:          msgSize,
+			InOverflow:    true,
+		}
+
+		payload, err := packOverflowObject(msg, q.recipient)
+		if err != nil {
+			return fmt.Errorf("pack overflow message: %w", err)
+		}
+		key, err := q.overflow.Upload(ctx, msg.ID, payload)
+		if err != nil {
+			return fmt.Errorf("upload oversized message to overflow: %w", err)
+		}
+		msg.OverflowKey = key
+		msg.EncryptedData = nil
+
+		q.messages[msgID] = msg
+		q.order = append(q.order, msgID)
+		if q.snapshotPath != "" {
+			if err := q.snapshotLocked(); err != nil {
+				log.Printf("WARNING: Failed to update queue snapshot after overflow upload: %v", err)
+			}
+		}
+		return nil
+	}
+
+	// Spill oldest in-memory messages if in-memory message count cap is reached
+	if q.currentInMemoryCount >= q.maxMessages {
+		if q.overflow == nil {
+			return ErrQueueFull
+		}
+		neededSlots := q.currentInMemoryCount - q.maxMessages + 1
+		if err := q.overflowOldestMessages(ctx, 0, neededSlots); err != nil {
+			return fmt.Errorf("overflow messages for count cap: %w", err)
+		}
+	}
 
 	// Check RAM limit
 	if q.currentRAMBytes+msgSize > q.maxRAMBytes {
@@ -158,7 +210,7 @@ func (q *MessageQueue) Enqueue(ctx context.Context, from string, to []string, da
 
 		// Spill oldest messages to S3 to free up RAM
 		needed := (q.currentRAMBytes + msgSize) - q.maxRAMBytes
-		if err := q.overflowOldestMessages(ctx, needed); err != nil {
+		if err := q.overflowOldestMessages(ctx, needed, 0); err != nil {
 			return fmt.Errorf("overflow messages: %w", err)
 		}
 	}
@@ -168,7 +220,7 @@ func (q *MessageQueue) Enqueue(ctx context.Context, from string, to []string, da
 		ID:            msgID,
 		From:          from,
 		To:            to,
-		EnqueuedAt:    time.Now(),
+		EnqueuedAt:    now,
 		EncryptedData: encrypted,
 		Checksum:      checksum,
 		Size:          msgSize,
@@ -179,6 +231,7 @@ func (q *MessageQueue) Enqueue(ctx context.Context, from string, to []string, da
 	q.messages[msgID] = msg
 	q.order = append(q.order, msgID)
 	q.currentRAMBytes += msgSize
+	q.currentInMemoryCount++
 
 	return nil
 }
@@ -202,10 +255,19 @@ func (q *MessageQueue) Dequeue(ctx context.Context, id string) (*QueuedMessage, 
 			return nil, nil, fmt.Errorf("message in overflow but overflow storage not available")
 		}
 
-		var err error
-		encryptedData, err = q.overflow.Download(ctx, msg.OverflowKey)
+		rawBlob, err := q.overflow.Download(ctx, msg.OverflowKey)
 		if err != nil {
+			if errors.Is(err, ErrOverflowNotFound) || errors.Is(err, os.ErrNotExist) {
+				q.removeLocked(id)
+				return nil, nil, fmt.Errorf("%w: %v", ErrOverflowNotFound, err)
+			}
 			return nil, nil, fmt.Errorf("download from overflow: %w", err)
+		}
+
+		_, encryptedData, _, err = unpackOverflowObject(rawBlob, q.identity)
+		if err != nil {
+			q.removeLocked(id)
+			return nil, nil, fmt.Errorf("%w: %v", ErrCorruptedMessage, err)
 		}
 	} else {
 		encryptedData = msg.EncryptedData
@@ -235,6 +297,7 @@ func (q *MessageQueue) removeLocked(id string) {
 	delete(q.messages, id)
 	if !msg.InOverflow {
 		q.currentRAMBytes -= msg.Size
+		q.currentInMemoryCount--
 	}
 	for i, oid := range q.order {
 		if oid == id {
@@ -276,6 +339,7 @@ func (q *MessageQueue) PurgeExpired(ctx context.Context) int {
 			delete(q.messages, id)
 			if !msg.InOverflow {
 				q.currentRAMBytes -= msg.Size
+				q.currentInMemoryCount--
 			} else if msg.OverflowKey != "" {
 				overflowKeys = append(overflowKeys, msg.OverflowKey)
 			}
@@ -287,10 +351,15 @@ func (q *MessageQueue) PurgeExpired(ctx context.Context) int {
 	q.order = newOrder
 	q.mu.Unlock()
 
-	if overflow != nil {
+	if overflow != nil && len(overflowKeys) > 0 {
 		for _, key := range overflowKeys {
 			if err := overflow.Delete(ctx, key); err != nil {
 				log.Printf("WARNING: Failed to delete expired overflow message %s: %v", key, err)
+			}
+		}
+		if q.snapshotPath != "" {
+			if err := q.Snapshot(); err != nil {
+				log.Printf("WARNING: Failed to update queue snapshot after purge: %v", err)
 			}
 		}
 	}
@@ -319,6 +388,15 @@ type snapshot struct {
 func (q *MessageQueue) Snapshot() error {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
+	return q.snapshotLocked()
+}
+
+// snapshotLocked writes queue metadata to disk atomically.
+// Caller must hold q.mu.RLock() or q.mu.Lock().
+func (q *MessageQueue) snapshotLocked() error {
+	if q.snapshotPath == "" {
+		return nil
+	}
 
 	snap := snapshot{
 		CreatedAt: time.Now(),
@@ -383,22 +461,127 @@ func (q *MessageQueue) Snapshot() error {
 // Overflow messages are re-queued so they can be fetched from S3 and delivered;
 // RAM-only messages are skipped since their encrypted payloads are not persisted.
 func (q *MessageQueue) Restore() error {
-	if q.snapshotPath == "" {
-		return nil
-	}
+	return q.RestoreContext(context.Background())
+}
 
-	data, err := os.ReadFile(q.snapshotPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+// RestoreContext loads recoverable queue metadata from snapshot.json and
+// reconciles with S3 overflow storage (dropping stale snapshot entries whose
+// S3 objects are gone, and recovering orphaned DPQ1 objects created before a crash).
+func (q *MessageQueue) RestoreContext(ctx context.Context) error {
+	var snapMessages []snapshotMessage
+	if q.snapshotPath != "" {
+		data, err := os.ReadFile(q.snapshotPath)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				return fmt.Errorf("read snapshot %s: %w", q.snapshotPath, err)
+			}
+		} else {
+			var snap snapshot
+			if err := json.Unmarshal(data, &snap); err != nil {
+				return fmt.Errorf("unmarshal snapshot %s: %w", q.snapshotPath, err)
+			}
+			snapMessages = snap.Messages
 		}
-		return fmt.Errorf("read snapshot %s: %w", q.snapshotPath, err)
 	}
 
-	var snap snapshot
-	if err := json.Unmarshal(data, &snap); err != nil {
-		return fmt.Errorf("unmarshal snapshot %s: %w", q.snapshotPath, err)
+	var restored []*QueuedMessage
+
+	if q.overflow != nil {
+		keys, err := q.overflow.List(ctx, "darkpipe/queue/")
+		if err != nil {
+			return fmt.Errorf("list overflow objects: %w", err)
+		}
+
+		s3Keys := make(map[string]struct{}, len(keys))
+		for _, k := range keys {
+			s3Keys[k] = struct{}{}
+		}
+
+		knownKeys := make(map[string]struct{})
+		for _, sm := range snapMessages {
+			if !sm.InOverflow || sm.OverflowKey == "" {
+				continue
+			}
+			if _, exists := s3Keys[sm.OverflowKey]; !exists {
+				// Stale snapshot entry: object already delivered/deleted from S3 (#131)
+				continue
+			}
+			knownKeys[sm.OverflowKey] = struct{}{}
+			restored = append(restored, &QueuedMessage{
+				ID:          sm.ID,
+				From:        sm.From,
+				To:          sm.To,
+				EnqueuedAt:  sm.EnqueuedAt,
+				Checksum:    sm.Checksum,
+				Size:        sm.Size,
+				InOverflow:  true,
+				OverflowKey: sm.OverflowKey,
+			})
+		}
+
+		expireTime := time.Now().Add(-time.Duration(q.ttlHours) * time.Hour)
+		for _, key := range keys {
+			if _, known := knownKeys[key]; known {
+				continue
+			}
+
+			rawBlob, err := q.overflow.Download(ctx, key)
+			if err != nil {
+				if errors.Is(err, ErrOverflowNotFound) || errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				log.Printf("WARNING: Failed to download orphaned overflow object %s: %v", key, err)
+				continue
+			}
+
+			meta, _, isDPQ1, err := unpackOverflowObject(rawBlob, q.identity)
+			if err != nil || !isDPQ1 {
+				log.Printf("WARNING: Deleting undecryptable/corrupted orphaned overflow object %s: %v", key, err)
+				if delErr := q.overflow.Delete(ctx, key); delErr != nil {
+					log.Printf("WARNING: Failed to delete corrupted orphaned overflow object %s: %v", key, delErr)
+				}
+				continue
+			}
+
+			if meta.EnqueuedAt.Before(expireTime) {
+				if delErr := q.overflow.Delete(ctx, key); delErr != nil {
+					log.Printf("WARNING: Failed to delete expired orphaned overflow object %s: %v", key, delErr)
+				}
+				continue
+			}
+
+			restored = append(restored, &QueuedMessage{
+				ID:          meta.ID,
+				From:        meta.From,
+				To:          meta.To,
+				EnqueuedAt:  meta.EnqueuedAt,
+				Checksum:    meta.Checksum,
+				Size:        meta.Size,
+				InOverflow:  true,
+				OverflowKey: key,
+			})
+		}
+	} else {
+		for _, sm := range snapMessages {
+			if !sm.InOverflow || sm.OverflowKey == "" {
+				continue
+			}
+			restored = append(restored, &QueuedMessage{
+				ID:          sm.ID,
+				From:        sm.From,
+				To:          sm.To,
+				EnqueuedAt:  sm.EnqueuedAt,
+				Checksum:    sm.Checksum,
+				Size:        sm.Size,
+				InOverflow:  true,
+				OverflowKey: sm.OverflowKey,
+			})
+		}
 	}
+
+	sort.SliceStable(restored, func(i, j int) bool {
+		return restored[i].EnqueuedAt.Before(restored[j].EnqueuedAt)
+	})
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -407,27 +590,18 @@ func (q *MessageQueue) Restore() error {
 		q.messages = make(map[string]*QueuedMessage)
 	}
 
-	for _, sm := range snap.Messages {
-		if !sm.InOverflow || sm.OverflowKey == "" {
+	for _, msg := range restored {
+		if _, exists := q.messages[msg.ID]; exists {
 			continue
 		}
-		if _, exists := q.messages[sm.ID]; exists {
-			continue
+		q.messages[msg.ID] = msg
+		q.order = append(q.order, msg.ID)
+	}
+
+	if q.snapshotPath != "" {
+		if err := q.snapshotLocked(); err != nil {
+			log.Printf("WARNING: Failed to persist reconciled queue snapshot: %v", err)
 		}
-		if q.maxMessages > 0 && len(q.messages) >= q.maxMessages {
-			break
-		}
-		q.messages[sm.ID] = &QueuedMessage{
-			ID:          sm.ID,
-			From:        sm.From,
-			To:          sm.To,
-			EnqueuedAt:  sm.EnqueuedAt,
-			Checksum:    sm.Checksum,
-			Size:        sm.Size,
-			InOverflow:  true,
-			OverflowKey: sm.OverflowKey,
-		}
-		q.order = append(q.order, sm.ID)
 	}
 
 	return nil
@@ -542,19 +716,20 @@ func trimSpace(s string) string {
 }
 
 // overflowOldestMessages spills oldest messages to S3 overflow storage
-// until at least 'needed' bytes of RAM are freed.
+// until at least 'neededBytes' of RAM and 'neededSlots' in-memory slots are freed.
 // Messages already in overflow are skipped.
-func (q *MessageQueue) overflowOldestMessages(ctx context.Context, needed int64) error {
+func (q *MessageQueue) overflowOldestMessages(ctx context.Context, neededBytes int64, neededSlots int) error {
 	if q.overflow == nil {
 		return fmt.Errorf("overflow storage not configured")
 	}
 
-	freed := int64(0)
+	freedBytes := int64(0)
+	freedSlots := 0
 
 	// Iterate oldest messages first (FIFO order)
 	for _, id := range q.order {
-		if freed >= needed {
-			break // Enough space freed
+		if freedBytes >= neededBytes && freedSlots >= neededSlots {
+			break // Enough space and slots freed
 		}
 
 		msg := q.messages[id]
@@ -564,8 +739,13 @@ func (q *MessageQueue) overflowOldestMessages(ctx context.Context, needed int64)
 			continue
 		}
 
-		// Upload encrypted data to S3
-		key, err := q.overflow.Upload(ctx, msg.ID, msg.EncryptedData)
+		payload, err := packOverflowObject(msg, q.recipient)
+		if err != nil {
+			return fmt.Errorf("pack message %s for overflow: %w", msg.ID, err)
+		}
+
+		// Upload encrypted container to S3
+		key, err := q.overflow.Upload(ctx, msg.ID, payload)
 		if err != nil {
 			return fmt.Errorf("upload message %s to overflow: %w", msg.ID, err)
 		}
@@ -573,11 +753,19 @@ func (q *MessageQueue) overflowOldestMessages(ctx context.Context, needed int64)
 		// Mark as in overflow and free RAM
 		msg.InOverflow = true
 		msg.OverflowKey = key
-		freed += msg.Size
+		freedBytes += msg.Size
+		freedSlots++
 		q.currentRAMBytes -= msg.Size
+		q.currentInMemoryCount--
 
 		// Nil out encrypted data to release memory
 		msg.EncryptedData = nil
+	}
+
+	if freedSlots > 0 && q.snapshotPath != "" {
+		if err := q.snapshotLocked(); err != nil {
+			log.Printf("WARNING: Failed to update queue snapshot after overflow: %v", err)
+		}
 	}
 
 	return nil
