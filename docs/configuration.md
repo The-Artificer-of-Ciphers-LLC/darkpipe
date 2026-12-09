@@ -125,9 +125,9 @@ Source: [`home-device/docker-compose.yml`](../home-device/docker-compose.yml) an
 | `CALDAV_URL` | *(auto for Stalwart)* | CalDAV URL embedded in generated profiles (set for Radicale) |
 | `CARDDAV_URL` | *(auto for Stalwart)* | CardDAV URL embedded in generated profiles (set for Radicale) |
 | `CALDAV_PORT` / `CARDDAV_PORT` | `443` | Ports used when constructing CalDAV/CardDAV URLs |
-| `APP_PASSWORD_STORE_PATH` | `/data/app-passwords.json` | Where the profile server persists app passwords |
+| `APP_PASSWORD_STORE_PATH` | `/data/app-passwords.json` | Where the profile server persists app passwords (Maddy and Postfix+Dovecot; Stalwart keeps its own) |
 | `PROFILE_DEBUG` | `false` | Log full email addresses in profile server logs. Read directly by the profile server — add it to the `profile-server` service's `environment:` block in the compose file. **Troubleshooting only** |
-| `STALWART_ADMIN_USER` / `STALWART_ADMIN_PASSWORD` | from `ADMIN_EMAIL`/`ADMIN_PASSWORD` | Stalwart management UI credentials (compose passes them through) |
+| `STALWART_ADMIN_USER` / `STALWART_ADMIN_PASSWORD` | from `ADMIN_EMAIL`/`ADMIN_PASSWORD` | Stalwart administrator the profile server signs in as to create, list and revoke app passwords. It acts on each account through Stalwart's master-user sign-in, so it needs Stalwart's impersonate permission, which the administrator role has. Stalwart generates each app password itself and allows 5 per account unless the account's `maxAppPasswords` says otherwise. |
 
 ### Monitoring
 

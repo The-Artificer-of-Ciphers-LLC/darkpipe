@@ -14,10 +14,10 @@ import (
 
 // AppPassword represents a stored app-specific password.
 type AppPassword struct {
-	ID             string    // UUIDv7
-	Email          string    // User email (e.g., user@example.com)
-	DeviceName     string    // Human label (e.g., "iPhone 15", "Thunderbird Desktop")
-	HashedPassword string    // Bcrypt hash
+	ID             string // UUIDv7; for Stalwart, its object id and the address
+	Email          string // User email (e.g., user@example.com)
+	DeviceName     string // Human label (e.g., "iPhone 15", "Thunderbird Desktop")
+	HashedPassword string // Bcrypt hash (empty for Stalwart, which keeps its own)
 	CreatedAt      time.Time
 	LastUsedAt     time.Time // Updated on successful auth
 }
@@ -36,6 +36,14 @@ type Store interface {
 	// Verify checks if a plain password is valid for the given email.
 	// Returns true if valid, updates LastUsedAt on success.
 	Verify(email, plainPassword string) (bool, error)
+}
+
+// SecretIssuer is implemented by stores whose mail server generates app
+// passwords itself (Stalwart 1.x). Callers use Issue instead of Create when
+// a store implements it: Issue creates the app password and returns the
+// secret, which the server shows only once and cannot take from elsewhere.
+type SecretIssuer interface {
+	Issue(email, deviceName string) (*AppPassword, string, error)
 }
 
 // Config configures an app password Store backend.

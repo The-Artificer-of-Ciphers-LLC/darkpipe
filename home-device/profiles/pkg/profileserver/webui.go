@@ -172,8 +172,12 @@ func (h *WebUIHandler) processAddDevice(w http.ResponseWriter, r *http.Request, 
 		SuppliedAppPassword: suppliedPassword,
 	})
 	if err != nil {
-		if _, ok := err.(onboarding.ErrSuppliedAppPasswordUnsupported); ok {
-			h.renderAddDevice(w, email, "Supplied app passwords are not supported for profile downloads", false, csrfToken)
+		if unsupported, ok := err.(onboarding.ErrSuppliedAppPasswordUnsupported); ok {
+			msg := "Supplied app passwords are not supported for profile downloads"
+			if unsupported.ServerIssued {
+				msg = "This mail server creates app passwords itself. Leave the app password empty."
+			}
+			h.renderAddDevice(w, email, msg, false, csrfToken)
 			return
 		}
 		log.Printf("Failed to issue setup intent: %v", err)

@@ -144,9 +144,17 @@ func (e ErrInvalidAppPasswordFormat) Error() string {
 	return fmt.Sprintf("invalid app password format: %v", e.Cause)
 }
 
-type ErrSuppliedAppPasswordUnsupported struct{ Platform Platform }
+type ErrSuppliedAppPasswordUnsupported struct {
+	Platform Platform
+	// ServerIssued is set when the mail server generates app passwords
+	// itself (Stalwart 1.x), whatever the platform.
+	ServerIssued bool
+}
 
 func (e ErrSuppliedAppPasswordUnsupported) Error() string {
+	if e.ServerIssued {
+		return "supplied app passwords are not supported: the mail server generates them itself"
+	}
 	return fmt.Sprintf("supplied app passwords are not supported for %s setup", e.Platform)
 }
 
@@ -172,6 +180,9 @@ func (m *DefaultModule) IssueOnboarding(in OnboardingIssueInput) (*IssuedOnboard
 	platform := in.Platform
 	if platform == "" {
 		platform = PlatformIOS
+	}
+	if in.SuppliedAppPassword != "" && m.serverIssuesSecrets() {
+		return nil, ErrSuppliedAppPasswordUnsupported{Platform: platform, ServerIssued: true}
 	}
 	if in.SuppliedAppPassword != "" && usesDeferredProfileDownload(platform) {
 		return nil, ErrSuppliedAppPasswordUnsupported{Platform: platform}
@@ -226,6 +237,47 @@ func (m *DefaultModule) IssueOnboarding(in OnboardingIssueInput) (*IssuedOnboard
 	}, nil
 }
 
+// serverIssuesSecrets reports whether the app password store's mail server
+// generates app passwords itself.
+func (m *DefaultModule) serverIssuesSecrets() bool {
+	_, ok := m.appPass.(apppassword.SecretIssuer)
+	return ok
+}
+
+// createAppPassword stores a new app password for email and returns it with
+// its plain text. The mail server generates it when the store is a
+// SecretIssuer; otherwise DarkPipe does, unless one was supplied.
+func (m *DefaultModule) createAppPassword(email, deviceName, supplied string, platform Platform) (*apppassword.AppPassword, string, error) {
+	if issuer, ok := m.appPass.(apppassword.SecretIssuer); ok {
+		if supplied != "" {
+			return nil, "", ErrSuppliedAppPasswordUnsupported{Platform: platform, ServerIssued: true}
+		}
+		appPassword, secret, err := issuer.Issue(email, deviceName)
+		if err != nil {
+			return nil, "", ErrStoreFailure{Cause: err}
+		}
+		return appPassword, secret, nil
+	}
+
+	plainPassword := supplied
+	if plainPassword == "" {
+		var err error
+		plainPassword, err = apppassword.GenerateAppPassword()
+		if err != nil {
+			return nil, "", ErrGenerationFailure{Cause: err}
+		}
+	}
+	if err := apppassword.ValidateAppPasswordFormat(plainPassword); err != nil {
+		return nil, "", ErrInvalidAppPasswordFormat{Cause: err}
+	}
+
+	appPassword, err := m.appPass.Create(email, deviceName, plainPassword)
+	if err != nil {
+		return nil, "", ErrStoreFailure{Cause: err}
+	}
+	return appPassword, plainPassword, nil
+}
+
 func (m *DefaultModule) IssueSetupIntent(in SetupIntentInput) (*SetupIntent, error) {
 	platform := in.Platform
 	if platform == "" {
@@ -252,21 +304,9 @@ func (m *DefaultModule) ConsumeSetupIntent(in ConsumeSetupInput) (*ConsumedSetup
 			deviceName = fmt.Sprintf("QR-%d", m.now().Unix())
 		}
 
-		plainPassword := in.SuppliedAppPassword
-		if plainPassword == "" {
-			var err error
-			plainPassword, err = apppassword.GenerateAppPassword()
-			if err != nil {
-				return ErrGenerationFailure{Cause: err}
-			}
-		}
-		if err := apppassword.ValidateAppPasswordFormat(plainPassword); err != nil {
-			return ErrInvalidAppPasswordFormat{Cause: err}
-		}
-
-		appPassword, err := m.appPass.Create(intent.Email, deviceName, plainPassword)
+		appPassword, plainPassword, err := m.createAppPassword(intent.Email, deviceName, in.SuppliedAppPassword, platform)
 		if err != nil {
-			return ErrStoreFailure{Cause: err}
+			return err
 		}
 		rollback := func(cause error) error {
 			if revokeErr := m.appPass.Revoke(appPassword.ID); revokeErr != nil {
