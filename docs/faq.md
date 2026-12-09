@@ -316,6 +316,26 @@ See [Post-Quantum Security](post-quantum-security.md) for the full posture and r
 
 **Recommendation:** Configure S3 overflow for reliability if your home device has frequent outages.
 
+### What happens to queued mail if the cloud relay restarts?
+
+**Mail waiting in the relay's in-memory queue is lost. Only mail that had moved to S3 overflow is picked up again.**
+
+The offline queue never writes message content to the relay's disk, so a restart, a crash, or an update that recreates the relay container clears whatever was waiting in memory.
+
+**What survives a restart:**
+- Mail Postfix hasn't handed to the relay yet. It waits in Postfix's own queue (the `postfix-queue` volume) and is retried.
+- Mail in S3 overflow, if you enabled it. On a clean stop (`docker compose stop`, `restart` or `down`), the relay writes queue metadata to `RELAY_QUEUE_SNAPSHOT_PATH`. On start it reads that file, fetches those messages from S3 and delivers them. The 7-day timeout still counts from when each message first arrived.
+
+**What is lost:**
+- Mail in the in-memory queue. The relay had already accepted it, so the sending server sees no error and the sender gets no bounce. With overflow on, this still covers most queued mail, because overflow only moves the oldest messages out once the queue passes its RAM cap (200 MiB by default).
+- Overflow messages written since the last clean stop, if the relay is killed without one (out of memory, `kill -9`, the VPS losing power). With no new snapshot, the relay doesn't know they exist, and they stay encrypted in your bucket.
+
+**How to avoid losing mail:**
+- Restart or update the relay while your home device is online. Mail then goes straight through and the queue stays empty.
+- If your home device has been offline, bring it back first and let the queue drain. While anything is queued, `docker compose logs relay` shows a `Processing N queued messages...` line every 30 seconds; when those lines stop, the queue is empty.
+- Keep the `queue-data` volume. It holds the queue key and the snapshot, and without the key the relay can't decrypt overflow messages. `docker compose down -v` deletes it.
+- If you'd rather the relay never hold mail, set `RELAY_QUEUE_ENABLED=false`. Mail then bounces while your home device is offline, so there's nothing to lose on restart.
+
 ## Operations
 
 ### How do I add users and domains?
@@ -549,6 +569,6 @@ docker stats
 
 ---
 
-Last Updated: 2026-11-23
+Last Updated: 2026-12-09
 
 License: AGPLv3 - See [LICENSE](../LICENSE)
