@@ -163,11 +163,11 @@ Each mail server reads files under `home-device/` (mounted read-only):
 | Postfix+Dovecot | [`home-device/postfix-dovecot/`](../home-device/postfix-dovecot/) — `postfix/vmailbox`, `postfix/virtual`, `dovecot/users` |
 | Radicale | [`home-device/caldav-carddav/radicale/`](../home-device/caldav-carddav/radicale/) — `config`, `rights`, `users` |
 | Rspamd | [`home-device/spam-filter/rspamd/local.d/`](../home-device/spam-filter/rspamd/local.d/) — thresholds, greylisting, DKIM signing |
+| Redis | [`home-device/spam-filter/redis/redis.conf`](../home-device/spam-filter/redis/redis.conf) |
 
 Stalwart 1.x keeps every setting except its data store in the data store itself (the `mail-data` volume, mounted at `/var/lib/stalwart`), not in a config file. When the container starts, it fills in `plan.ndjson.tmpl` with `MAIL_DOMAIN`, `MAIL_HOSTNAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` and, if the result changed since the last start, applies it with `stalwart-cli`. Settings you change later in the web admin stay until one of those four variables changes; the next start then applies the plan again and also sets the admin password back to `ADMIN_PASSWORD`. Add accounts in the web admin at `http://<HOME_DEVICE_IP>:8081` (sign in with the full address, such as `admin@example.com`) or with [`home-device/stalwart/setup-users.sh`](../home-device/stalwart/setup-users.sh).
 
 If you ran the `stalwart` profile on DarkPipe v1.1.3 to v1.2.1, your existing Stalwart data is not in `mail-data` yet. [Moving an existing Stalwart install](stalwart-1x-migration.md) covers the one-time move.
-| Redis | [`home-device/spam-filter/redis/redis.conf`](../home-device/spam-filter/redis/redis.conf) |
 
 ## Container Security Configuration
 
