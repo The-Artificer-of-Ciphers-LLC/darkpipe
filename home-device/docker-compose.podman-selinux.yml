@@ -12,9 +12,7 @@ services:
   stalwart:
     profiles: ["stalwart"]
     volumes:
-      - ./stalwart/config.toml:/opt/stalwart-mail/etc/config.toml:ro,z
-      - ./stalwart/setup-users.sh:/opt/stalwart-mail/setup-users.sh:ro,z
-      - mail-data:/opt/stalwart-mail/data
+      - mail-data:/var/lib/stalwart
 
   maddy:
     profiles: ["maddy"]

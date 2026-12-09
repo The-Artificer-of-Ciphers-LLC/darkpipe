@@ -81,7 +81,7 @@ services:
     volumes:
       - type: volume
         source: mail-data
-        target: "{{ if eq .Values.mail_server \"stalwart\" }}/opt/stalwart-mail/data{{ else if eq .Values.mail_server \"maddy\" }}/data{{ else }}/var/mail/vhosts{{ end }}"
+        target: "{{ if eq .Values.mail_server \"stalwart\" }}/var/lib/stalwart{{ else if eq .Values.mail_server \"maddy\" }}/data{{ else }}/var/mail/vhosts{{ end }}"
       - type: volume
         source: mail-config
         target: /config

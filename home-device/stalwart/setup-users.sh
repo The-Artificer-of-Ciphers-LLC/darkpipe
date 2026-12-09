@@ -1,176 +1,89 @@
 #!/bin/bash
-# Stalwart User and Domain Setup Script
+# Add a mail account to Stalwart 1.x
 #
-# This script demonstrates how to create domains, users, and aliases
-# using Stalwart's REST API.
+# Stalwart 1.x keeps accounts in its data store, managed with stalwart-cli
+# (bundled in DarkPipe's Stalwart image) or the web admin at
+# http://<home-device>:8081. This script runs stalwart-cli inside the running
+# stalwart container to add one account, or to reset its password if the
+# account already exists.
 #
-# Prerequisites:
-# - Stalwart container must be running
-# - Management API accessible at http://localhost:8080
-# - Default admin credentials: admin:changeme (CHANGE THIS!)
+# Usage (from the home-device directory, with the stalwart profile running):
+#   ./stalwart/setup-users.sh alice@example.com          # regular user
+#   ./stalwart/setup-users.sh bob@example.com Admin      # administrator
 #
-# Usage:
-#   ./setup-users.sh
+# The new account's password is asked for at the prompt. The script signs in
+# as ADMIN_EMAIL with ADMIN_PASSWORD, read from the environment or asked for.
+# A domain that Stalwart does not know yet is added first.
 #
-# Note: This script creates example users across multiple domains.
-# Modify email addresses and passwords for production use.
+# Aliases, quotas and catch-all addresses are set in the web admin.
 
-set -e
+set -euo pipefail
 
-# Configuration
-STALWART_API="${STALWART_API:-http://localhost:8080}"
-ADMIN_USER="${ADMIN_USER:-admin}"
-ADMIN_PASSWORD="${ADMIN_PASSWORD:-changeme}"
+CONTAINER="${STALWART_CONTAINER:-stalwart}"
 
-# Basic auth header (base64 encoded admin:password)
-AUTH="$ADMIN_USER:$ADMIN_PASSWORD"
+usage() {
+  echo "Usage: $0 user@domain [User|Admin]" >&2
+  exit 1
+}
 
-echo "==> Stalwart User Setup"
-echo "    API: ${STALWART_API}"
-echo "    Auth: ${ADMIN_USER}:***"
-echo ""
+[[ $# -ge 1 && $# -le 2 ]] || usage
+email="$1"
+role="${2:-User}"
+[[ "$role" == "User" || "$role" == "Admin" ]] || usage
 
-# ============================================================================
-# Add Domains
-# ============================================================================
+name="${email%@*}"
+domain="${email#*@}"
+if [[ -z "$name" || "$domain" == "$email" || -z "$domain" ]]; then
+  echo "ERROR: '${email}' is not an email address" >&2
+  exit 1
+fi
 
-echo "==> Adding domains"
+json_escape() {
+  if [[ "$1" =~ [[:cntrl:]] ]]; then
+    echo "ERROR: value contains a control character" >&2
+    exit 1
+  fi
+  local v="${1//\\/\\\\}"
+  printf '%s' "${v//\"/\\\"}"
+}
 
-# Add example.com domain
-curl -X POST "${STALWART_API}/api/v1/domain" \
-  -u "${AUTH}" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "example.com"}' \
-  -w "\n" || echo "    (domain may already exist)"
+if [[ -z "${ADMIN_EMAIL:-}" ]]; then
+  read -r -p "Admin email (ADMIN_EMAIL): " ADMIN_EMAIL
+fi
+if [[ -z "${ADMIN_PASSWORD:-}" ]]; then
+  read -r -s -p "Admin password for ${ADMIN_EMAIL}: " ADMIN_PASSWORD
+  echo
+fi
 
-# Add example.org domain
-curl -X POST "${STALWART_API}/api/v1/domain" \
-  -u "${AUTH}" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "example.org"}' \
-  -w "\n" || echo "    (domain may already exist)"
+read -r -s -p "New password for ${email}: " password
+echo
+read -r -s -p "Repeat the password: " password2
+echo
+if [[ -z "$password" || "$password" != "$password2" ]]; then
+  echo "ERROR: the passwords are empty or do not match" >&2
+  exit 1
+fi
 
-echo "    Domains added: example.com, example.org"
-echo ""
+plan="$(printf '%s\n%s\n' \
+  "{\"@type\":\"upsert\",\"object\":\"Domain\",\"matchOn\":[\"name\"],\"value\":{\"dom\":{\"name\":\"$(json_escape "$domain")\"}}}" \
+  "{\"@type\":\"upsert\",\"object\":\"Account\",\"matchOn\":[\"name\",\"domainId\"],\"value\":{\"acct\":{\"@type\":\"User\",\"name\":\"$(json_escape "$name")\",\"domainId\":\"#dom\",\"roles\":{\"@type\":\"${role}\"},\"credentials\":{\"0\":{\"@type\":\"Password\",\"secret\":\"$(json_escape "$password")\"}}}}}")"
 
-# ============================================================================
-# Add Users
-# ============================================================================
+# The plan holds the new password, so it goes over stdin into a private file
+# on the container's /tmp (a tmpfs) and is removed right after it is applied.
+# The admin password reaches the CLI through the environment, never argv.
+export STALWART_USER="$ADMIN_EMAIL" STALWART_PASSWORD="$ADMIN_PASSWORD"
+printf '%s\n' "$plan" | docker exec -i \
+  -e STALWART_USER -e STALWART_PASSWORD \
+  -e STALWART_URL=http://127.0.0.1:8080 -e STALWART_AUTH=basic \
+  -e HOME=/tmp/darkpipe-cli \
+  "$CONTAINER" sh -c '
+    set -e
+    umask 077
+    mkdir -p /tmp/darkpipe-cli
+    plan=$(mktemp /tmp/darkpipe-cli/plan.XXXXXX)
+    trap "rm -f \"$plan\"" EXIT
+    cat > "$plan"
+    stalwart-cli apply --file "$plan"
+  '
 
-echo "==> Adding users"
-
-# Add alice@example.com (user on first domain)
-curl -X POST "${STALWART_API}/api/v1/account" \
-  -u "${AUTH}" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "alice@example.com",
-    "password": "changeme",
-    "quota": 10737418240,
-    "description": "Alice Example (example.com)"
-  }' \
-  -w "\n" || echo "    (user may already exist)"
-
-# Add bob@example.org (user on second domain)
-curl -X POST "${STALWART_API}/api/v1/account" \
-  -u "${AUTH}" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "bob@example.org",
-    "password": "changeme",
-    "quota": 10737418240,
-    "description": "Bob Example (example.org)"
-  }' \
-  -w "\n" || echo "    (user may already exist)"
-
-echo "    Users added: alice@example.com, bob@example.org"
-echo "    Quota: 10GB per user"
-echo ""
-
-# ============================================================================
-# Add Aliases
-# ============================================================================
-
-echo "==> Adding aliases"
-
-# Add admin@example.com -> alice@example.com alias
-curl -X POST "${STALWART_API}/api/v1/account" \
-  -u "${AUTH}" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "type": "alias",
-    "email": "admin@example.com",
-    "memberOf": ["alice@example.com"],
-    "description": "Admin alias to Alice"
-  }' \
-  -w "\n" || echo "    (alias may already exist)"
-
-# Add support@example.com -> alice@example.com alias
-curl -X POST "${STALWART_API}/api/v1/account" \
-  -u "${AUTH}" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "type": "alias",
-    "email": "support@example.com",
-    "memberOf": ["alice@example.com"],
-    "description": "Support alias to Alice"
-  }' \
-  -w "\n" || echo "    (alias may already exist)"
-
-echo "    Aliases added: admin@example.com -> alice@example.com, support@example.com -> alice@example.com"
-echo ""
-
-# ============================================================================
-# Configure Catch-all
-# ============================================================================
-
-echo "==> Configuring catch-all"
-
-# Set catch-all for example.org domain -> bob@example.org
-curl -X PUT "${STALWART_API}/api/v1/domain/example.org" \
-  -u "${AUTH}" \
-  -H "Content-Type: application/json" \
-  -d '{"catchAll": "bob@example.org"}' \
-  -w "\n" || echo "    (catch-all may already be configured)"
-
-echo "    Catch-all configured: *@example.org -> bob@example.org"
-echo "    WARNING: Catch-all increases spam load. Enable Rspamd (Plan 03) before production use."
-echo ""
-
-# ============================================================================
-# Summary
-# ============================================================================
-
-echo "==> Setup complete"
-echo ""
-echo "Users created:"
-echo "  - alice@example.com (password: changeme)"
-echo "  - bob@example.org (password: changeme)"
-echo ""
-echo "Domains configured:"
-echo "  - example.com"
-echo "  - example.org"
-echo ""
-echo "Aliases configured:"
-echo "  - admin@example.com -> alice@example.com"
-echo "  - support@example.com -> alice@example.com"
-echo ""
-echo "Catch-all configured:"
-echo "  - *@example.org -> bob@example.org"
-echo ""
-echo "IMPORTANT: Change default passwords after deployment!"
-echo ""
-echo "Test alias delivery:"
-echo "  # Send to admin@example.com, should be delivered to alice@example.com"
-echo ""
-echo "Test catch-all delivery:"
-echo "  # Send to anything@example.org, should be delivered to bob@example.org"
-echo ""
-echo "Test IMAP login:"
-echo "  openssl s_client -connect localhost:993 -quiet"
-echo "  a001 login alice@example.com changeme"
-echo "  a002 list \"\" \"*\""
-echo "  a003 logout"
-echo ""
-echo "Web UI: ${STALWART_API}"
-echo "  Login: ${ADMIN_USER} / ${ADMIN_PASSWORD}"
+echo "Account ${email} is ready (role: ${role})."

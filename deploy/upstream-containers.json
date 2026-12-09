@@ -35,20 +35,34 @@
       "last_validated_at": "2026-12-04"
     },
     "stalwart": {
-      "image": "stalwartlabs/stalwart:latest",
+      "image": "stalwartlabs/stalwart:v1.2",
       "docker_hub_repo": "stalwartlabs/stalwart",
-      "tag": "latest",
+      "tag": "v1.2",
       "github_repo": "stalwartlabs/stalwart",
       "required_architectures": [
         "amd64",
         "arm64"
       ],
       "used_in": [
-        "home-device/stalwart/Dockerfile",
-        "home-device/docker-compose.yml"
+        "home-device/stalwart/Dockerfile"
       ],
       "last_validated_version": "v1.2.3",
       "last_validated_at": "2026-12-04"
+    },
+    "stalwart-cli": {
+      "image": "stalwartlabs/cli:2.0",
+      "docker_hub_repo": "stalwartlabs/cli",
+      "tag": "2.0",
+      "github_repo": null,
+      "required_architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "used_in": [
+        "home-device/stalwart/Dockerfile"
+      ],
+      "last_validated_version": null,
+      "last_validated_at": null
     },
     "maddy": {
       "image": "foxcpp/maddy:latest",

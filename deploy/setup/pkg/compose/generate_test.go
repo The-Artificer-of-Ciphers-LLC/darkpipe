@@ -150,7 +150,7 @@ func TestGenerateProfileServerMountsAndEnvVars(t *testing.T) {
 	if stalwart.Environment["MAIL_HOSTNAME"] != "mail.example.com" {
 		t.Errorf("stalwart MAIL_HOSTNAME = %q, want mail.example.com", stalwart.Environment["MAIL_HOSTNAME"])
 	}
-	assertContainsPrefix(t, stalwart.Volumes, "./stalwart/config.toml:")
+	assertContainsPrefix(t, stalwart.Volumes, "mail-data:/var/lib/stalwart")
 
 	// Roundcube mounts
 	assertContainsPrefix(t, cf1.Services["roundcube"].Volumes, "./webmail/roundcube/config.inc.php:")

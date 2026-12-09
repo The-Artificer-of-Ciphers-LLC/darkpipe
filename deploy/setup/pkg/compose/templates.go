@@ -95,10 +95,10 @@ func stalwartService(cfg *config.Config) *ComposeService {
 			"ADMIN_EMAIL":         cfg.AdminEmail,
 			"ADMIN_PASSWORD_FILE": "/run/secrets/admin_password",
 		},
+		// Stalwart 1.x keeps mail and all settings in its data store. The
+		// image applies DarkPipe's settings to it when the container starts.
 		Volumes: []string{
-			"./stalwart/config.toml:/opt/stalwart-mail/etc/config.toml:ro",
-			"./stalwart/setup-users.sh:/opt/stalwart-mail/setup-users.sh:ro",
-			"mail-data:/opt/stalwart-mail/data",
+			"mail-data:/var/lib/stalwart",
 		},
 		Secrets:  []string{"admin_password"},
 		Networks: []string{"darkpipe"},
@@ -110,10 +110,11 @@ func stalwartService(cfg *config.Config) *ComposeService {
 			},
 		},
 		HealthCheck: &ComposeHealthCheck{
-			Test:     []string{"CMD", "nc", "-z", "localhost", "25"},
-			Interval: "30s",
-			Timeout:  "10s",
-			Retries:  3,
+			Test:        []string{"CMD", "curl", "--silent", "--fail", "http://127.0.0.1:8080/healthz/live"},
+			Interval:    "30s",
+			Timeout:     "10s",
+			Retries:     3,
+			StartPeriod: "60s",
 		},
 	}
 }

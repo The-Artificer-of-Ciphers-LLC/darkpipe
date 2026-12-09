@@ -165,7 +165,7 @@ _check_transport_map() {
 }
 
 # Check outbound relay config exists in the active profile's config file.
-# Supports: postfix-dovecot (relayhost), maddy (target.smtp), stalwart (queue.route)
+# Supports: postfix-dovecot (relayhost), maddy (target.smtp), stalwart (Relay MtaRoute in plan.ndjson.tmpl)
 _check_outbound_relay() {
   local profile="${HOME_PROFILE:-}"
   local found=false
@@ -191,13 +191,13 @@ _check_outbound_relay() {
     fi
 
     # Stalwart
-    local stalwart_conf="${PROJECT_ROOT_MAIL}/home-device/stalwart/config.toml"
-    if [[ -f "$stalwart_conf" ]] && grep -q 'queue\.route\.' "$stalwart_conf"; then
+    local stalwart_plan="${PROJECT_ROOT_MAIL}/home-device/stalwart/plan.ndjson.tmpl"
+    if [[ -f "$stalwart_plan" ]] && grep -q '"@type":"Relay"' "$stalwart_plan"; then
       if [[ "$found" == true ]]; then
         detail+="; "
       fi
       found=true
-      detail+="stalwart: queue.route relay configured"
+      detail+="stalwart: relay route configured"
     fi
 
     if [[ "$found" == true ]]; then
@@ -205,7 +205,7 @@ _check_outbound_relay() {
     else
       _mail_check "outbound_relay" "fail" \
         "No outbound relay config found in any mail server profile" \
-        "Configure relayhost (Postfix), target.smtp (Maddy), or queue.route (Stalwart)" "high"
+        "Configure relayhost (Postfix), target.smtp (Maddy), or a Relay MtaRoute (Stalwart)" "high"
     fi
     return
   fi
@@ -233,13 +233,13 @@ _check_outbound_relay() {
       fi
       ;;
     stalwart)
-      local conf="${PROJECT_ROOT_MAIL}/home-device/stalwart/config.toml"
-      if [[ -f "$conf" ]] && grep -q 'queue\.route\.' "$conf"; then
-        _mail_check "outbound_relay" "pass" "stalwart: queue.route relay configured" "" ""
+      local conf="${PROJECT_ROOT_MAIL}/home-device/stalwart/plan.ndjson.tmpl"
+      if [[ -f "$conf" ]] && grep -q '"@type":"Relay"' "$conf"; then
+        _mail_check "outbound_relay" "pass" "stalwart: relay route configured" "" ""
       else
         _mail_check "outbound_relay" "fail" \
-          "stalwart: no queue.route relay found in ${conf}" \
-          "Add [queue.route.\"relay\"] with nexthop 10.8.0.1:25" "high"
+          "stalwart: no relay route found in ${conf}" \
+          "Add an MtaRoute of @type Relay with host 10.8.0.1 and port 25" "high"
       fi
       ;;
     *)
