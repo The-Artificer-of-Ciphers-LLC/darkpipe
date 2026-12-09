@@ -342,10 +342,8 @@ The offline queue never writes message content to the relay's disk, so a restart
 Depends on your mail server:
 
 **Stalwart:**
-- Access web UI: http://HOME_DEVICE_IP:8081
-- Log in with admin credentials
-- Go to "Users" or "Domains" section
-- Add via web interface
+- Web admin: http://HOME_DEVICE_IP:8081, signed in with `ADMIN_EMAIL` (the full address) and `ADMIN_PASSWORD`
+- Or from `home-device/`: `./stalwart/setup-users.sh newuser@example.com` (asks for the new password; a new domain is added first)
 
 **Maddy:**
 - Create the login: `docker compose exec maddy maddy creds create newuser@example.com`

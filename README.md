@@ -377,7 +377,7 @@ DarkPipe provides two pre-built stack configurations:
 
 | Stack         | Mail Server       | Webmail      | Calendar/Contacts        | Use Case                      |
 |---------------|-------------------|--------------|--------------------------|-------------------------------|
-| **Default**   | Stalwart (latest) | SnappyMail   | Stalwart built-in        | Most users, modern features   |
+| **Default**   | Stalwart 1.2      | SnappyMail   | Stalwart built-in        | Most users, modern features   |
 | **Conservative** | Postfix + Dovecot | Roundcube    | Radicale                 | Traditional, battle-tested    |
 
 **Custom builds:** Fork the repository and trigger the "Build Custom Stack" GitHub Actions workflow to select your own component combination.
@@ -399,7 +399,7 @@ DarkPipe runs on any Docker-capable system. Platform-specific guides available:
 ## Documentation
 
 - **Learn** — [Quick Start](#quick-start): the one recommended path from zero to your first email, step by step
-- **How to** — [Deployment options and details](docs/quickstart.md): other stacks, mTLS, Podman, DNS, monitoring and troubleshooting · [Harden post-quantum security](docs/how-to/harden-post-quantum-security.md): rotate queue keys, add WireGuard PSKs, and verify PQC TLS · [Migration guide](docs/migration.md): import mail from 7 providers · [Platform guides](deploy/platform-guides/): Raspberry Pi, NAS, Proxmox, macOS
+- **How to** — [Deployment options and details](docs/quickstart.md): other stacks, mTLS, Podman, DNS, monitoring and troubleshooting · [Harden post-quantum security](docs/how-to/harden-post-quantum-security.md): rotate queue keys, add WireGuard PSKs, and verify PQC TLS · [Migration guide](docs/migration.md): import mail from 7 providers · [Moving an existing Stalwart install](docs/stalwart-1x-migration.md): for `stalwart` profile users on v1.1.3 to v1.2.1 · [Platform guides](deploy/platform-guides/): Raspberry Pi, NAS, Proxmox, macOS
 - **Reference** — [Configuration](docs/configuration.md): every variable and profile · [Cryptography](docs/reference/cryptography.md): algorithms, key formats, and TLS/PKI specs · [CLI reference](docs/reference/cli.md): `dns-setup` and `darkpipe-setup` · [VPS providers](docs/vps-providers.md): port 25 compatibility
 - **Understand** — [Architecture](docs/architecture.md): the split design and why · [Security model](docs/security.md): threat model and encryption · [Post-quantum security](docs/post-quantum-security.md): PQC posture, HNDL threat model, and roadmap
 - [FAQ](docs/faq.md): common questions and troubleshooting · [Contributing](docs/contributing.md): development setup and conventions

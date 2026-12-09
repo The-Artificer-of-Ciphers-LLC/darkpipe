@@ -24,6 +24,7 @@ EXPECTED_CONTAINERS = {
     "alpine",
     "golang",
     "stalwart",
+    "stalwart-cli",
     "maddy",
     "roundcube",
     "snappymail",

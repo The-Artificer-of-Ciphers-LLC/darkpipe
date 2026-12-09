@@ -272,7 +272,7 @@ Mail storage encryption depends on your mail server configuration and underlying
 - Encrypt Docker volumes (via LUKS or dm-crypt)
 
 **Mail server specifics:**
-- **Stalwart:** Stores mail in data directory, supports database encryption (configure in config.toml)
+- **Stalwart:** Stores mail and settings in its data store (`/var/lib/stalwart`), supports encryption at rest (configure in the web admin)
 - **Maddy:** Stores mail in maildir format, no built-in encryption (use filesystem encryption)
 - **Postfix+Dovecot:** Stores mail in maildir format, no built-in encryption (use filesystem encryption)
 

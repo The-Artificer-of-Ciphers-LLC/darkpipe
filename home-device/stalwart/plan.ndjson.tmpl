@@ -1,0 +1,9 @@
+{"@type":"upsert","object":"Domain","matchOn":["name"],"value":{"dom":{"name":"__MAIL_DOMAIN__","dkimManagement":{"@type":"Manual"},"certificateManagement":{"@type":"Manual"},"dnsManagement":{"@type":"Manual"}}}}
+{"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"smtp":{"name":"smtp","protocol":"smtp","bind":{"0.0.0.0:25":true}},"submission":{"name":"submission","protocol":"smtp","bind":{"0.0.0.0:587":true},"useTls":true,"implicitTls":false},"imaps":{"name":"imaps","protocol":"imap","bind":{"0.0.0.0:993":true},"useTls":true,"implicitTls":true},"http":{"name":"http","protocol":"http","bind":{"0.0.0.0:8080":true},"useTls":false}}}
+{"@type":"upsert","object":"MtaRoute","matchOn":["name"],"value":{"local":{"@type":"Local","name":"local"},"relay":{"@type":"Relay","name":"relay","host":"10.8.0.1","port":25,"implicitTls":false,"allowInvalidCerts":true}}}
+{"@type":"upsert","object":"MtaMilter","matchOn":["host","port"],"value":{"rspamd":{"host":"rspamd","port":11332,"tempFailOnError":true}}}
+{"@type":"upsert","object":"Account","matchOn":["name","domainId"],"value":{"admin":{"@type":"User","name":"__ADMIN_NAME__","domainId":"#dom","roles":{"@type":"Admin"},"credentials":{"0":{"@type":"Password","secret":"__ADMIN_PASSWORD__"}}}}}
+{"@type":"update","object":"MtaOutboundStrategy","value":{"route":{"match":{"0":{"if":"is_local_domain(rcpt_domain)","then":"'local'"}},"else":"'relay'"}}}
+{"@type":"update","object":"MtaStageData","value":{"maxMessageSize":{"else":"52428800"},"dkimSignDomain":{"else":"false"},"enableSpamFilter":{"else":"false"}}}
+{"@type":"update","object":"SystemSettings","value":{"defaultHostname":"__MAIL_HOSTNAME__","defaultDomainId":"#dom"}}
+{"@type":"reconcile","object":"Tracer","matchOn":"*","value":{"console":{"@type":"Stdout","level":"info","enable":true,"ansi":false,"buffered":false,"lossy":false,"multiline":false}}}

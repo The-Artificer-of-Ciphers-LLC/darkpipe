@@ -339,10 +339,10 @@ Mount source code into containers for live development:
 services:
   stalwart:
     volumes:
-      - ./home-device/stalwart/config.toml:/opt/stalwart-mail/etc/config.toml:ro
+      - ./home-device/stalwart/plan.ndjson.tmpl:/etc/darkpipe-stalwart/plan.ndjson.tmpl:ro
 ```
 
-Changes to `config.toml` apply immediately (after container restart).
+Stalwart 1.x keeps its settings in its data store. Changes to `plan.ndjson.tmpl` are applied the next time the container starts.
 
 ### Debugging
 
