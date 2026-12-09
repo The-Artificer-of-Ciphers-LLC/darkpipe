@@ -62,7 +62,7 @@ Key asymmetry: **there is no reverse proxy on the home device.** TLS for `mail.e
 The relay is deliberately ephemeral:
 
 - **Ephemeral verification** — a background check (every 60 s by default) confirms no mail persists on disk after forwarding.
-- **Offline queue** (optional, on by default; `RELAY_QUEUE_ENABLED=false` bounces instead) — when the home device is unreachable, the daemon encrypts the message with `age` (ML-KEM-768+X25519 hybrid) and queues it in RAM (200 MiB / 10,000 message caps), spilling to S3-compatible storage when full if overflow is enabled, and purges after 7 days. See [configuration](configuration.md#s3-overflow).
+- **Offline queue** (optional, on by default; `RELAY_QUEUE_ENABLED=false` bounces instead) — when the home device is unreachable, the daemon encrypts the message with `age` (ML-KEM-768+X25519 hybrid) and queues it in RAM (64 MiB / 10,000 message caps), spilling to S3-compatible storage when full if overflow is enabled, and purges after 7 days. See [configuration](configuration.md#s3-overflow).
 - **PII-safe logs** — addresses are redacted by default; `RELAY_DEBUG` opts into full PII.
 - **Memory budget** — 256 MB cap, sized for a $3–6/month VPS.
 
