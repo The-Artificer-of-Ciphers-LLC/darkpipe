@@ -312,28 +312,27 @@ See [Post-Quantum Security](post-quantum-security.md) for the full posture and r
 
 **Queue timeout:** Default 7 days (configurable). After timeout, mail is bounced.
 
-**S3 overflow (optional, off by default):** If the in-memory queue reaches its cap (default 200 MiB or 10,000 messages), overflow to S3-compatible storage (Storj, AWS S3, MinIO).
+**S3 overflow (optional, off by default):** If the in-memory queue reaches its cap (default 64 MiB or 10,000 messages), overflow to S3-compatible storage (Storj, AWS S3, MinIO).
 
-**Recommendation:** Configure S3 overflow for reliability if your home device has frequent outages.
+**When to enable S3 overflow:** S3 overflow provides extra encrypted capacity once the in-memory queue hits its cap (default 64 MiB or 10,000 messages) during large mail bursts or extended home-device outages; it does not protect mail still waiting in memory from a relay restart or crash.
 
 ### What happens to queued mail if the cloud relay restarts?
 
-**Mail waiting in the relay's in-memory queue is lost. Only mail that had moved to S3 overflow is picked up again.**
+**Mail waiting in the relay's in-memory queue is lost. Mail that has spilled to S3 overflow survives both clean stops and crashes.**
 
 The offline queue never writes message content to the relay's disk, so a restart, a crash, or an update that recreates the relay container clears whatever was waiting in memory.
 
-**What survives a restart:**
+**What survives a restart or crash:**
 - Mail Postfix hasn't handed to the relay yet. It waits in Postfix's own queue (the `postfix-queue` volume) and is retried.
-- Mail in S3 overflow, if you enabled it. On a clean stop (`docker compose stop`, `restart` or `down`), the relay writes queue metadata to `RELAY_QUEUE_SNAPSHOT_PATH`. On start it reads that file, fetches those messages from S3 and delivers them. The 7-day timeout still counts from when each message first arrived.
+- Mail in S3 overflow, if you enabled it. Overflow objects store encrypted metadata alongside the encrypted message, so on startup after either a clean stop (`docker compose stop`, `restart`, or `down`) or an unexpected crash, the relay recovers them from the bucket using the `queue-data` encryption key and reconciles its snapshot against the bucket so already-delivered messages don't block the queue. The 7-day timeout still counts from when each message first arrived.
 
 **What is lost:**
-- Mail in the in-memory queue. The relay had already accepted it, so the sending server sees no error and the sender gets no bounce. With overflow on, this still covers most queued mail, because overflow only moves the oldest messages out once the queue passes its RAM cap (200 MiB by default).
-- Overflow messages written since the last clean stop, if the relay is killed without one (out of memory, `kill -9`, the VPS losing power). With no new snapshot, the relay doesn't know they exist, and they stay encrypted in your bucket.
+- Mail still in the in-memory queue (below the default 64 MiB and 10,000-message caps). The relay had already accepted it, so the sending server sees no error and the sender gets no bounce. With overflow on, this still covers queued mail until the queue hits its RAM or message cap and begins spilling the oldest messages to S3.
 
 **How to avoid losing mail:**
 - Restart or update the relay while your home device is online. Mail then goes straight through and the queue stays empty.
 - If your home device has been offline, bring it back first and let the queue drain. While anything is queued, `docker compose logs relay` shows a `Processing N queued messages...` line every 30 seconds; when those lines stop, the queue is empty.
-- Keep the `queue-data` volume. It holds the queue key and the snapshot, and without the key the relay can't decrypt overflow messages. `docker compose down -v` deletes it.
+- Keep the `queue-data` volume. It holds the queue encryption key and the snapshot, and without the key the relay can't decrypt overflow messages at startup. `docker compose down -v` deletes it.
 - If you'd rather the relay never hold mail, set `RELAY_QUEUE_ENABLED=false`. Mail then bounces while your home device is offline, so there's nothing to lose on restart.
 
 ## Operations
