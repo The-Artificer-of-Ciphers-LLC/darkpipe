@@ -346,15 +346,18 @@ Depends on your mail server:
 
 **Back up the mail data directory on your home device.** Cloud relay has no mailbox to back up.
 
-**Backup locations:**
-- Stalwart: `/var/lib/docker/volumes/mail-data/` (or wherever Docker volumes are stored)
-- Maddy: `/var/lib/docker/volumes/mail-data/`
-- Postfix+Dovecot: `/var/lib/docker/volumes/mail-data/`
+**Backup locations:** all three mail servers keep their data in the `mail-data` volume. Docker Compose puts the project name in front of it, so on a standard install from the `home-device` folder it's `home-device_mail-data`. Check the exact name first:
+
+```bash
+docker volume ls | grep mail-data
+```
+
+On Linux the files are in `/var/lib/docker/volumes/home-device_mail-data/_data/` (or wherever Docker volumes are stored).
 
 **Backup methods:**
-1. **Docker volume backup:**
+1. **Docker volume backup:** use the name `docker volume ls` showed. A wrong name doesn't fail: Docker creates a new, empty volume and the backup comes out empty.
    ```bash
-   docker run --rm -v mail-data:/data -v $(pwd):/backup alpine tar czf /backup/mail-backup.tar.gz /data
+   docker run --rm -v home-device_mail-data:/data:ro -v $(pwd):/backup alpine tar czf /backup/mail-backup.tar.gz -C /data .
    ```
 
 2. **Filesystem snapshot (if using ZFS/Btrfs):**
@@ -364,7 +367,7 @@ Depends on your mail server:
 
 3. **rsync to external drive:**
    ```bash
-   rsync -avz /var/lib/docker/volumes/mail-data/ /mnt/external/darkpipe-backup/
+   rsync -avz /var/lib/docker/volumes/home-device_mail-data/_data/ /mnt/external/darkpipe-backup/
    ```
 
 **Backup frequency:** Daily or weekly, depending on mail volume.

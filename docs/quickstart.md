@@ -161,7 +161,7 @@ RELAY_DEBUG=true
 - **Add users and domains** — Stalwart: admin UI at `http://<HOME_DEVICE_IP>:8081` (or via `https://mail.example.com` if you add it to the relay Caddyfile). Maddy: `docker compose exec maddy maddy creds create user@example.com`, then `docker compose exec maddy maddy imap-acct create user@example.com` (or edit and run `home-device/maddy/setup-users.sh`). Postfix+Dovecot: edit the `vmailbox`/`virtual`/`users` files and `docker compose restart postfix-dovecot`.
 - **Migrate existing mail** — see the [migration guide](migration.md) (`darkpipe-setup migrate`).
 - **Tune spam filtering** — Rspamd admin UI at `http://<HOME_DEVICE_IP>:11334`; train the Bayesian filter with spam/ham samples.
-- **Back up** — the `mail-data` volume on the home device is everything; the cloud relay has nothing worth backing up. Snapshot it daily.
+- **Back up** — the `mail-data` volume on the home device (`home-device_mail-data` in `docker volume ls`) is everything; the cloud relay has nothing worth backing up. Snapshot it daily.
 - **Customize** — every variable is documented in [configuration.md](configuration.md); the CLI tools in [reference/cli.md](reference/cli.md).
 
 ## Troubleshooting

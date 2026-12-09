@@ -245,9 +245,11 @@ RELAY_DOMAIN=example.com
 RELAY_HOME_ADDR=10.8.0.2:25          # home device on the tunnel
 HOME_DEVICE_IP=10.8.0.2
 ADMIN_USER=admin                     # Basic Auth user for the dashboard
-ADMIN_PASSWORD_HASH=<bcrypt-hash>    # generate with: docker run --rm caddy:2-alpine caddy hash-password
+ADMIN_PASSWORD_HASH='<bcrypt-hash>'  # generate with: docker run --rm -it caddy:2-alpine caddy hash-password
 CERTBOT_EMAIL=admin@example.com      # for Let's Encrypt
 ```
+
+The `-it` lets Caddy prompt you for the password. Keep the hash in single quotes: it contains `$` signs, which Docker Compose would otherwise try to expand as variables.
 
 In **`home-device/.env`**, set:
 
