@@ -27,7 +27,7 @@ It is a one-shot move on one machine: stop the old server, back it up, dump it w
 
 [`home-device/stalwart/migrate-from-upstream.sh`](../home-device/stalwart/migrate-from-upstream.sh) does each step. Run everything from the `home-device` directory.
 
-> These steps have not yet been run against a real Stalwart install. The script only stops and reads the old container, and it refuses to load into a `mail-data` volume that already holds data, so the old volumes and the backup stay as they were if anything goes wrong.
+> The script only stops and reads the old container, and it refuses to load into a `mail-data` volume that already holds data, so the old volumes and the backup stay as they were if anything goes wrong. These steps were tested by moving a plain `stalwartlabs/stalwart:v1.2` (1.2.4) install with mail and a custom folder into DarkPipe's image; the mail, folders and search came across.
 
 ### 1. Back up and dump the old server (before upgrading)
 
@@ -68,7 +68,7 @@ docker compose --profile stalwart --profile snappymail up -d
 ./stalwart/migrate-from-upstream.sh reindex
 ```
 
-On first start, DarkPipe applies its own settings on top of the imported ones: the listeners, the relay route through the cloud relay, the Rspamd milter, and the admin account from `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Accounts, passwords, folders and mail come from the dump, so mail clients keep working with their saved passwords. `reindex` asks for the admin email and password, unless `ADMIN_EMAIL` and `ADMIN_PASSWORD` are already set.
+On first start, DarkPipe applies its own settings on top of the imported ones: the listeners, the relay route through the cloud relay, the Rspamd milter, console logging, and the admin account from `ADMIN_EMAIL` and `ADMIN_PASSWORD`. If the admin account already existed, its password becomes `ADMIN_PASSWORD`. Accounts, passwords, folders and mail come from the dump, so mail clients keep working with their saved passwords. `reindex` asks for the admin email and password, unless `ADMIN_EMAIL` and `ADMIN_PASSWORD` are already set.
 
 ### 5. Check, then clean up
 
@@ -134,5 +134,6 @@ As far as the release files show, the `stalwart` profile could not start in Dark
 ## Notes
 
 - Keep the Stalwart version the same on both sides. DarkPipe pins `stalwartlabs/stalwart:v1.2`, and `latest` was 1.2 during the affected releases. Stalwart doesn't promise that a dump from one version loads in another.
-- The dump leaves out the search index, which is why step 4 rebuilds it.
+- The dump leaves out the search index, which is why step 4 rebuilds it. Search fills in within a minute or two on a small install.
+- Listeners that the old install had beyond DarkPipe's four (for example POP3 on 995 or ManageSieve on 4190) stay in Stalwart's settings. Compose doesn't publish those ports, so they can't be reached from outside the Docker network. Remove them in the web admin if you don't want them.
 - Nothing in these steps deletes the old volumes or the backup. Cleanup is up to you.
