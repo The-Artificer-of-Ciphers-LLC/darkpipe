@@ -108,6 +108,17 @@ Generates a key pair for the next selector, prints the new TXT record, and lists
 
 There is no `--provider` flag. If the domain is hosted by Cloudflare or Route53, set the credential environment variables and re-run with `--apply`; otherwise add the records from the printed guide.
 
+### Existing records
+
+`--apply` changes only the records DarkPipe owns and leaves the rest of the zone alone:
+
+- **TXT:** it updates an existing SPF, DKIM or DMARC value of the same kind, or adds its own next to other TXT values such as site verification records. On Route53, where all TXT values at a name share one record set, it leaves a name that holds other values for you to edit by hand.
+- **MX:** if the domain already has MX records for another host (for example an email forwarding service), it changes nothing and tells you. Remove those records first if DarkPipe should receive the domain's mail.
+- **A and CNAME:** it updates them to the relay's values.
+- A record that already has the right value is skipped as unchanged.
+
+Anything left for you is printed after the apply summary as `Left for you:` with the reason, and appears in `--json` output with the reason code `existing_record_conflict`.
+
 ### DKIM selectors
 
 Selectors are time-based to support automated quarterly rotation:

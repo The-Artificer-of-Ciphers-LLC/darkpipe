@@ -1,3 +1,6 @@
+// Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package setup
 
 import (
@@ -12,16 +15,17 @@ import (
 )
 
 type mockZoneClient struct {
-	domain    string
-	zoneID    string
-	name      string
-	caps      provider.Capabilities
-	list      []provider.Record
-	errList   error
-	errCreate error
-	errUpdate error
-	created   []provider.Record
-	updated   []provider.Record
+	updatedIDs []string
+	domain     string
+	zoneID     string
+	name       string
+	caps       provider.Capabilities
+	list       []provider.Record
+	errList    error
+	errCreate  error
+	errUpdate  error
+	created    []provider.Record
+	updated    []provider.Record
 }
 
 func (m *mockZoneClient) Domain() string {
@@ -70,6 +74,7 @@ func (m *mockZoneClient) UpdateRecord(ctx context.Context, recordID string, rec 
 		return m.errUpdate
 	}
 	m.updated = append(m.updated, rec)
+	m.updatedIDs = append(m.updatedIDs, recordID)
 	return nil
 }
 
@@ -123,8 +128,8 @@ func TestApplyRecord_CreatePath(t *testing.T) {
 }
 
 func TestApplyRecord_UpdateFailureRetryable(t *testing.T) {
-	a := newTestAdapter(&mockZoneClient{list: []provider.Record{{ID: "1", Type: "TXT", Name: "example.com", Content: "old"}}, errUpdate: errors.New("denied")})
-	res := a.ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: "new"})
+	a := newTestAdapter(&mockZoneClient{list: []provider.Record{{ID: "1", Type: "TXT", Name: "example.com", Content: "v=spf1 ip4:198.51.100.1 -all"}}, errUpdate: errors.New("denied")})
+	res := a.ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: "v=spf1 ip4:203.0.113.10 -all"})
 	if res.Action != "fail" || res.ReasonCode != "update_failed" || !res.Retryable {
 		t.Fatalf("unexpected result: %+v", res)
 	}
@@ -272,5 +277,129 @@ func TestFlattenRecords_IncludesARecord(t *testing.T) {
 	}
 	if !foundA {
 		t.Fatalf("expected A record mail.example.com -> 203.0.113.10 in flattened records: %+v", recs)
+	}
+}
+
+func intPtr(i int) *int { return &i }
+
+const spfRelay = "v=spf1 ip4:203.0.113.10 -all"
+
+func TestApplyRecord_TXTKeepsOtherValues(t *testing.T) {
+	m := &mockZoneClient{list: []provider.Record{
+		{ID: "verify", Type: "TXT", Name: "example.com", Content: "site-verification=abc123"},
+	}}
+	res := newTestAdapter(m).ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: spfRelay})
+	if res.Action != "create" {
+		t.Fatalf("expected SPF to be created next to the verification record, got %+v", res)
+	}
+	if len(m.updated) != 0 {
+		t.Fatalf("verification record must not be updated, got %+v", m.updated)
+	}
+}
+
+func TestApplyRecord_TXTUpdatesOnlySameKind(t *testing.T) {
+	m := &mockZoneClient{list: []provider.Record{
+		{ID: "verify", Type: "TXT", Name: "example.com", Content: "site-verification=abc123"},
+		{ID: "spf", Type: "TXT", Name: "example.com", Content: "\"v=spf1 ip4:198.51.100.1 -all\""},
+	}}
+	res := newTestAdapter(m).ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: spfRelay})
+	if res.Action != "update" || len(m.updatedIDs) != 1 || m.updatedIDs[0] != "spf" {
+		t.Fatalf("expected only the SPF record to be updated, got %+v ids=%v", res, m.updatedIDs)
+	}
+}
+
+func TestApplyRecord_TXTUnchangedIsSkipped(t *testing.T) {
+	m := &mockZoneClient{list: []provider.Record{
+		{ID: "spf", Type: "TXT", Name: "example.com", Content: "\"" + spfRelay + "\""},
+	}}
+	res := newTestAdapter(m).ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: spfRelay})
+	if res.Action != "skip" || res.ReasonCode != "unchanged" || len(m.updated)+len(m.created) != 0 {
+		t.Fatalf("expected unchanged skip, got %+v", res)
+	}
+}
+
+func TestApplyRecord_TXTDuplicateSPFIsConflict(t *testing.T) {
+	m := &mockZoneClient{list: []provider.Record{
+		{ID: "a", Type: "TXT", Name: "example.com", Content: "v=spf1 include:a.example -all"},
+		{ID: "b", Type: "TXT", Name: "example.com", Content: "v=spf1 include:b.example -all"},
+	}}
+	res := newTestAdapter(m).ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: spfRelay})
+	if res.Action != "skip" || res.ReasonCode != ReasonExistingRecordConflict || len(m.updated)+len(m.created) != 0 {
+		t.Fatalf("expected conflict skip, got %+v", res)
+	}
+}
+
+func TestApplyRecord_TXTRecordSetsWithOtherValuesIsConflict(t *testing.T) {
+	m := &mockZoneClient{
+		caps: provider.Capabilities{CanCreate: true, CanUpdate: true, CanList: true, RecordSets: true,
+			Types: map[string]bool{"TXT": true, "MX": true, "CNAME": true, "A": true}},
+		list: []provider.Record{
+			{ID: "example.com:TXT", Type: "TXT", Name: "example.com", Content: "site-verification=abc123"},
+			{ID: "example.com:TXT", Type: "TXT", Name: "example.com", Content: "v=spf1 ip4:198.51.100.1 -all"},
+		},
+	}
+	res := newTestAdapter(m).ApplyRecord(context.Background(), provider.Record{Type: "TXT", Name: "example.com", Content: spfRelay})
+	if res.Action != "skip" || res.ReasonCode != ReasonExistingRecordConflict || len(m.updated)+len(m.created) != 0 {
+		t.Fatalf("expected conflict skip so the record set is not replaced, got %+v", res)
+	}
+}
+
+func TestApplyRecord_MXElsewhereIsConflict(t *testing.T) {
+	m := &mockZoneClient{list: []provider.Record{
+		{ID: "r1", Type: "MX", Name: "example.com", Content: "route1.mx.example.net", Priority: intPtr(10)},
+		{ID: "r2", Type: "MX", Name: "example.com", Content: "route2.mx.example.net", Priority: intPtr(20)},
+	}}
+	res := newTestAdapter(m).ApplyRecord(context.Background(), provider.Record{Type: "MX", Name: "example.com", Content: "relay.example.com", Priority: intPtr(10)})
+	if res.Action != "skip" || res.ReasonCode != ReasonExistingRecordConflict || len(m.updated)+len(m.created) != 0 {
+		t.Fatalf("expected conflict skip leaving existing MX alone, got %+v", res)
+	}
+	if !strings.Contains(res.Reason, "route1.mx.example.net") {
+		t.Fatalf("expected reason to name the existing MX hosts, got %q", res.Reason)
+	}
+}
+
+func TestApplyRecord_MXSameHostUpdatesPriority(t *testing.T) {
+	m := &mockZoneClient{list: []provider.Record{
+		{ID: "mx", Type: "MX", Name: "example.com", Content: "relay.example.com.", Priority: intPtr(20)},
+	}}
+	res := newTestAdapter(m).ApplyRecord(context.Background(), provider.Record{Type: "MX", Name: "example.com", Content: "relay.example.com", Priority: intPtr(10)})
+	if res.Action != "update" || m.updatedIDs[0] != "mx" {
+		t.Fatalf("expected priority update, got %+v", res)
+	}
+}
+
+func TestApplyRecord_MXUnchangedIsSkipped(t *testing.T) {
+	m := &mockZoneClient{list: []provider.Record{
+		{ID: "mx", Type: "MX", Name: "example.com", Content: "Relay.Example.com.", Priority: intPtr(10)},
+	}}
+	res := newTestAdapter(m).ApplyRecord(context.Background(), provider.Record{Type: "MX", Name: "example.com", Content: "relay.example.com", Priority: intPtr(10)})
+	if res.Action != "skip" || res.ReasonCode != "unchanged" {
+		t.Fatalf("expected unchanged skip, got %+v", res)
+	}
+}
+
+func TestApplyRecord_AUpdatesExisting(t *testing.T) {
+	m := &mockZoneClient{list: []provider.Record{
+		{ID: "a", Type: "A", Name: "relay.example.com", Content: "198.51.100.1"},
+	}}
+	res := newTestAdapter(m).ApplyRecord(context.Background(), provider.Record{Type: "A", Name: "relay.example.com", Content: "203.0.113.10"})
+	if res.Action != "update" || m.updatedIDs[0] != "a" {
+		t.Fatalf("expected A record update, got %+v", res)
+	}
+}
+
+func TestTXTKind(t *testing.T) {
+	cases := map[string]string{
+		"v=spf1 -all":                      "spf1",
+		"\"v=spf1 ip4:1.2.3.4\" \" -all\"": "spf1",
+		"V=DMARC1; p=none":                 "dmarc1",
+		"v=DKIM1; k=rsa; p=MIIB":           "dkim1",
+		"v=spf10":                          "",
+		"site-verification=abc":            "",
+	}
+	for in, want := range cases {
+		if got := txtKind(in); got != want {
+			t.Errorf("txtKind(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

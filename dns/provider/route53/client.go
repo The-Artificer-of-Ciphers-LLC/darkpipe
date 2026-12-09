@@ -94,6 +94,7 @@ func (c *Client) Capabilities() provider.Capabilities {
 			"A":     true,
 			"SRV":   false,
 		},
+		RecordSets: true,
 	}
 }
 
