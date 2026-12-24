@@ -48,13 +48,27 @@ Builds all release binaries and multi-arch container images in parallel:
 Verifies every artifact and stages an unpublished draft release:
 
 - **Binary & checksum verification:** Verifies all 12 binaries and generates/verifies `SHA256SUMS.txt` (13 release assets total).
-- **Multi-arch GHCR manifest verification:** Verifies all 5 GHCR images exist in the registry with both `linux/amd64` and `linux/arm64` manifests using `docker buildx imagetools inspect`.
+- **Multi-arch GHCR manifest & public visibility verification:** Verifies all 5 GHCR images are publicly pullable without authentication and expose both `linux/amd64` and `linux/arm64` manifests via `scripts/verify-ghcr-public.py`.
 - **Draft release staging:** Creates a **draft** GitHub Release with the upstream changelog report embedded, uploads all 13 assets (12 binaries + `SHA256SUMS.txt`), and asserts that all 13 assets are attached.
 
 ### Checkpoint 4 (`publish-release`)
 
 - Promotes the staged draft release to published (`--draft=false`) **only** after Checkpoints 1–3 pass completely.
 - Guarantees that no immutable tag is ever published with missing binaries, missing checksums, or single-architecture container images.
+
+### GHCR Package Visibility (One-Time Setup for New Images)
+
+GitHub Container Registry (GHCR) creates newly pushed packages as `private` by default, and GitHub provides no REST or GraphQL API to change a container package's visibility to `public`.
+
+For any newly created GHCR package:
+1. Perform a one-time toggle in the GitHub Web UI while signed in as an org owner or package admin (private packages are hidden when signed out):
+   - Open `https://github.com/orgs/<owner>/packages` (or the **Packages** section on the repository's main page).
+   - Select the package, click **Package settings** in the bottom-right sidebar, scroll to **Danger Zone**, and choose **Change visibility → Public**.
+   - If **Public** is greyed out, enable public package creation under org **Settings → Packages → Package creation**.
+2. Verify unauthenticated pullability and multi-arch manifests locally before tagging/publishing:
+   ```bash
+   python3 scripts/verify-ghcr-public.py --tag vX.Y.Z
+   ```
 
 ---
 

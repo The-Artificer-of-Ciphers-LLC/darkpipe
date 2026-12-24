@@ -60,6 +60,9 @@ jobs:
       - name: Run upstream container checker unit tests
         run: python3 -m unittest scripts/test_check_upstream_containers.py
 
+      - name: Run GHCR public visibility verifier unit tests
+        run: python3 -m unittest scripts/test_verify_ghcr_public.py
+
       - name: Inspect upstream containers and changelogs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -225,36 +228,12 @@ jobs:
           (cd release-assets && sha256sum darkpipe-setup-* dns-setup-* profile-server-* > SHA256SUMS.txt)
           ls -lh release-assets/
 
-      - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Verify all 5 GHCR multi-arch images
+      - name: Verify all 5 GHCR images are public and multi-arch
         run: |
-          TAG="${{ inputs.release_tag || github.ref_name }}"
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          IMAGES=(
-            "ghcr.io/${REPO_LOWER}/cloud-relay:${TAG}"
-            "ghcr.io/${REPO_LOWER}/home-stalwart:${TAG}-default"
-            "ghcr.io/${REPO_LOWER}/home-maddy:${TAG}-maddy"
-            "ghcr.io/${REPO_LOWER}/home-postfix-dovecot:${TAG}-conservative"
-            "ghcr.io/${REPO_LOWER}/home-profile-server:${TAG}"
-          )
-          for img in "${IMAGES[@]}"; do
-            echo "Inspecting $img..."
-            MANIFEST=$(docker buildx imagetools inspect "$img")
-            if ! echo "$MANIFEST" | grep -q "linux/amd64"; then
-              echo "Missing linux/amd64 manifest for $img" >&2
-              exit 1
-            fi
-            if ! echo "$MANIFEST" | grep -q "linux/arm64"; then
-              echo "Missing linux/arm64 manifest for $img" >&2
-              exit 1
-            fi
-            echo "Verified multi-arch (linux/amd64, linux/arm64): $img"
-          done
+          python3 scripts/verify-ghcr-public.py \
+            --repo "${{ github.repository }}" \
+            --tag "${{ inputs.release_tag || github.ref_name }}" \
+            --platforms linux/amd64,linux/arm64
 
       - name: Stage draft release and verify 13 uploaded assets
         env:

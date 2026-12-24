@@ -82,6 +82,31 @@ else
   fail "check-upstream-containers.py --mode preflight"
 fi
 
+# 3b. GHCR public visibility verifier unit tests & live check
+echo "--- GHCR public visibility checks ---"
+if python3 -m unittest scripts/test_verify_ghcr_public.py; then
+  pass "test_verify_ghcr_public.py"
+else
+  fail "test_verify_ghcr_public.py"
+fi
+
+if [[ "${DARKPIPE_SKIP_GHCR_PUBLIC_CHECK:-0}" == "1" ]]; then
+  warn "Skipping live GHCR public visibility check (DARKPIPE_SKIP_GHCR_PUBLIC_CHECK=1)"
+else
+  GHCR_REPO="The-Artificer-of-Ciphers-LLC/darkpipe"
+  if origin_url="$(git remote get-url origin 2>/dev/null || true)"; then
+    parsed_repo="$(printf '%s' "$origin_url" | sed -E 's#^((https?|ssh)://[^/]+/|git@[^:]+:)##; s#\.git$##')"
+    if [[ "$parsed_repo" =~ ^[^/]+/[^/]+$ ]]; then
+      GHCR_REPO="$parsed_repo"
+    fi
+  fi
+  if python3 scripts/verify-ghcr-public.py --repo "${GHCR_REPO}" --tag latest --platforms linux/amd64,linux/arm64; then
+    pass "verify-ghcr-public.py --repo ${GHCR_REPO} --tag latest"
+  else
+    fail "verify-ghcr-public.py --repo ${GHCR_REPO} --tag latest"
+  fi
+fi
+
 # 4. Security & compatibility verification scripts
 echo "--- Verification scripts ---"
 for script in \
