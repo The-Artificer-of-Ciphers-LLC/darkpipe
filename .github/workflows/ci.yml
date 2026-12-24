@@ -156,6 +156,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 -m unittest scripts/test_check_upstream_containers.py
+          python3 -m unittest scripts/test_verify_ghcr_public.py
           python3 scripts/check-upstream-containers.py --mode preflight
 
       - name: Run check-runtime.sh --ci

@@ -21,6 +21,10 @@ on:
         type: boolean
         default: true
 
+# Note: GHCR creates newly pushed container packages as `private` by default, and GitHub
+# provides no REST/GraphQL API to flip package visibility to `public`. Toggle new packages
+# once in GitHub Package Settings UI (`Package settings -> Danger Zone -> Change visibility -> Public`);
+# `release.yml` Checkpoint 3 verifies unauthenticated pullability before publishing.
 permissions:
   packages: write
   contents: read
