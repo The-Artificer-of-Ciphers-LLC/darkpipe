@@ -193,7 +193,7 @@ DarkPipe uses validated latest upstream container releases rather than static ve
 
 | Profile | Component |
 |---------|-----------|
-| `stalwart` | Stalwart 1.2 (IMAP4rev2/JMAP, built-in CalDAV/CardDAV) |
+| `stalwart` | Stalwart 1.3 (IMAP4rev2/JMAP, built-in CalDAV/CardDAV) |
 | `maddy` | Maddy (latest; minimal Go binary) |
 | `postfix-dovecot` | Postfix + Dovecot (traditional) |
 | `roundcube` | Roundcube (latest) |
