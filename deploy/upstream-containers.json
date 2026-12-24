@@ -15,8 +15,8 @@
         "home-device/postfix-dovecot/Dockerfile",
         "home-device/profiles/Dockerfile"
       ],
-      "last_validated_version": "3.25.0",
-      "last_validated_at": "2026-12-04"
+      "last_validated_version": "3.25.1",
+      "last_validated_at": "2026-12-24"
     },
     "golang": {
       "image": "golang:1.27-alpine",
@@ -31,8 +31,8 @@
         "cloud-relay/Dockerfile",
         "home-device/profiles/Dockerfile"
       ],
-      "last_validated_version": "1.27.4-alpine",
-      "last_validated_at": "2026-12-04"
+      "last_validated_version": "1.27.5-alpine",
+      "last_validated_at": "2026-12-24"
     },
     "stalwart": {
       "image": "stalwartlabs/stalwart:v1.3",
@@ -61,8 +61,8 @@
       "used_in": [
         "home-device/stalwart/Dockerfile"
       ],
-      "last_validated_version": null,
-      "last_validated_at": null
+      "last_validated_version": "2.0.2",
+      "last_validated_at": "2026-12-24"
     },
     "maddy": {
       "image": "foxcpp/maddy:latest",
@@ -77,7 +77,7 @@
         "home-device/maddy/Dockerfile"
       ],
       "last_validated_version": "v0.9.8",
-      "last_validated_at": "2026-12-04"
+      "last_validated_at": "2026-12-24"
     },
     "roundcube": {
       "image": "roundcube/roundcubemail:latest",
@@ -94,7 +94,7 @@
         "deploy/templates/truenas-scale/app.yaml"
       ],
       "last_validated_version": "1.7.7",
-      "last_validated_at": "2026-12-04"
+      "last_validated_at": "2026-12-24"
     },
     "snappymail": {
       "image": "djmaze/snappymail:latest",
@@ -110,8 +110,8 @@
         "deploy/setup/pkg/compose/templates.go",
         "deploy/templates/truenas-scale/app.yaml"
       ],
-      "last_validated_version": "v3.2.1",
-      "last_validated_at": "2026-12-04"
+      "last_validated_version": "v3.3.3",
+      "last_validated_at": "2026-12-24"
     },
     "radicale": {
       "image": "tomsquest/docker-radicale:latest",
@@ -128,8 +128,8 @@
         "deploy/setup/pkg/compose/templates.go",
         "deploy/templates/truenas-scale/app.yaml"
       ],
-      "last_validated_version": "3.9.2.0",
-      "last_validated_at": "2026-12-04"
+      "last_validated_version": "3.9.4.0",
+      "last_validated_at": "2026-12-24"
     },
     "rspamd": {
       "image": "rspamd/rspamd:latest",
@@ -145,8 +145,8 @@
         "deploy/setup/pkg/compose/templates.go",
         "deploy/templates/truenas-scale/app.yaml"
       ],
-      "last_validated_version": "4.3.1",
-      "last_validated_at": "2026-12-04"
+      "last_validated_version": "4.3.4",
+      "last_validated_at": "2026-12-24"
     },
     "redis": {
       "image": "redis:alpine",
@@ -162,8 +162,8 @@
         "deploy/setup/pkg/compose/templates.go",
         "deploy/templates/truenas-scale/app.yaml"
       ],
-      "last_validated_version": "8.12.0-alpine",
-      "last_validated_at": "2026-12-04"
+      "last_validated_version": "8.12.2-alpine",
+      "last_validated_at": "2026-12-24"
     },
     "caddy": {
       "image": "caddy:2-alpine",
@@ -181,7 +181,7 @@
         "scripts/apple-containers-start.sh"
       ],
       "last_validated_version": "v2.11.9",
-      "last_validated_at": "2026-12-04"
+      "last_validated_at": "2026-12-24"
     },
     "certbot": {
       "image": "certbot/certbot:latest",
@@ -195,8 +195,8 @@
       "used_in": [
         "cloud-relay/certbot/docker-compose.certbot.yml"
       ],
-      "last_validated_version": "v5.10.0",
-      "last_validated_at": "2026-12-04"
+      "last_validated_version": "v5.12.1",
+      "last_validated_at": "2026-12-24"
     }
   }
 }
