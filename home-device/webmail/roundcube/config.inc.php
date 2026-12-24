@@ -27,8 +27,9 @@ $config['smtp_pass'] = '%p';         // Use IMAP password
 // Auto-create user on first IMAP login
 $config['auto_create_user'] = true;
 
-// Database (SQLite for settings/contacts - not auth)
-$config['db_dsnw'] = 'sqlite:////var/roundcube/db/sqlite.db?mode=0640';
+// Database: SQLite in /var/roundcube/db, set by the image from
+// ROUNDCUBEMAIL_DB_TYPE. Don't set db_dsnw here: the image creates the file as
+// root, and a stricter mode than its own leaves Apache unable to open it.
 
 // UI settings
 $config['skin'] = 'elastic';         // Mobile-responsive skin (WEB-02)

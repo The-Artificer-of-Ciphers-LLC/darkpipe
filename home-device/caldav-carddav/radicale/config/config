@@ -6,7 +6,7 @@ timeout = 30
 
 [auth]
 type = htpasswd
-htpasswd_filename = /data/users
+htpasswd_filename = /etc/radicale/users
 htpasswd_encryption = bcrypt
 delay = 1
 

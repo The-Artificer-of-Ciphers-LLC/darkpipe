@@ -103,11 +103,13 @@ func TestGenerateHardeningM002(t *testing.T) {
 				if len(svc.CapDrop) == 0 || svc.CapDrop[0] != "ALL" {
 					t.Errorf("service %s missing cap_drop ALL: %v", svcName, svc.CapDrop)
 				}
-				if !svc.ReadOnly {
-					t.Errorf("service %s must have read_only: true", svcName)
+				// The upstream webmail images rewrite their own config files at
+				// startup and don't start on a read-only root filesystem.
+				if wantReadOnly := svcName != "roundcube" && svcName != "snappymail"; svc.ReadOnly != wantReadOnly {
+					t.Errorf("service %s: read_only = %v, want %v", svcName, svc.ReadOnly, wantReadOnly)
 				}
 				if len(svc.Tmpfs) == 0 {
-					t.Errorf("service %s must define tmpfs mounts for read_only rootfs", svcName)
+					t.Errorf("service %s must define tmpfs mounts", svcName)
 				}
 			}
 

@@ -233,9 +233,12 @@ func roundcubeService(cfg *config.Config) *ComposeService {
 		Restart:       "unless-stopped",
 		SecurityOpt:   []string{"no-new-privileges:true"},
 		CapDrop:       []string{"ALL"},
-		ReadOnly:      true,
-		Tmpfs:         []string{"/tmp", "/run", "/var/tmp"},
-		Ports:         []string{"8080:80"},
+		// The image's startup script edits its own config files, sets file
+		// owners and drops to an unprivileged user, so it needs a writable root
+		// filesystem and these capabilities.
+		CapAdd: []string{"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"},
+		Tmpfs:  []string{"/tmp", "/run", "/var/tmp"},
+		Ports:  []string{"8080:80"},
 		Environment: map[string]string{
 			"ROUNDCUBEMAIL_DB_TYPE":             "sqlite",
 			"ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE": "25M",
@@ -271,9 +274,12 @@ func snappymailService(cfg *config.Config) *ComposeService {
 		Restart:       "unless-stopped",
 		SecurityOpt:   []string{"no-new-privileges:true"},
 		CapDrop:       []string{"ALL"},
-		ReadOnly:      true,
-		Tmpfs:         []string{"/tmp", "/run"},
-		Ports:         []string{"8080:8888"},
+		// The image's startup script edits its own config files, sets file
+		// owners and drops to an unprivileged user, so it needs a writable root
+		// filesystem and these capabilities.
+		CapAdd: []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"},
+		Tmpfs:  []string{"/tmp", "/run"},
+		Ports:  []string{"8080:8888"},
 		Environment: map[string]string{
 			"UPLOAD_MAX_SIZE": "25M",
 			"LOG_TO_STDOUT":   "true",
@@ -281,7 +287,14 @@ func snappymailService(cfg *config.Config) *ComposeService {
 		},
 		Volumes: []string{
 			"snappymail-data:/var/lib/snappymail",
-			"./webmail/snappymail/domains/default.json:/var/lib/snappymail/data/_data_/_default_/domains/default.json:ro",
+			"./webmail/snappymail/domains/default.json:/etc/darkpipe/snappymail-default-domain.json:ro",
+		},
+		// Copied on each start: the startup script changes the owner of
+		// everything under /var/lib/snappymail and stops on a read-only file.
+		Command: []string{
+			"/bin/sh",
+			"-c",
+			`d=/var/lib/snappymail/_data_/_default_/domains && mkdir -p "$$d" && cp /etc/darkpipe/snappymail-default-domain.json "$$d/default.json" && exec /entrypoint.sh`,
 		},
 		ExtraHosts: []string{"mail-server:host-gateway"},
 		Networks:   []string{"darkpipe"},
@@ -311,6 +324,7 @@ func radicaleService(cfg *config.Config) *ComposeService {
 		Init:          true,
 		SecurityOpt:   []string{"no-new-privileges:true"},
 		CapDrop:       []string{"ALL"},
+		CapAdd:        []string{"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"},
 		ReadOnly:      true,
 		Tmpfs:         []string{"/tmp"},
 		Ports:         []string{"5232:5232"},
@@ -320,7 +334,7 @@ func radicaleService(cfg *config.Config) *ComposeService {
 		Volumes: []string{
 			"./caldav-carddav/radicale/config:/config:ro",
 			"./caldav-carddav/radicale/rights:/etc/radicale/rights:ro",
-			"./caldav-carddav/radicale/users:/data/users:ro",
+			"./caldav-carddav/radicale/users:/etc/radicale/users:ro",
 			"radicale-data:/data/collections",
 		},
 		Networks: []string{"darkpipe"},
