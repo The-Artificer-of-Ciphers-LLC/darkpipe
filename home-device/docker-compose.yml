@@ -195,17 +195,20 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    # The image's startup script edits its own config files, sets file owners
+    # and then drops to an unprivileged user, so it can't run on a read-only
+    # root filesystem or without these capabilities.
     cap_drop:
       - ALL
-    read_only: true
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
     tmpfs:
       - /tmp
       - /run
       - /var/tmp
-      - /var/www/html/temp
-      - /var/www/html/logs
-      - /var/log/apache2
-      - /var/lock/apache2
     ports:
       - "8080:80"    # Caddy reverse proxy connects here
     volumes:
@@ -237,9 +240,17 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    # The image's startup script edits its own config files, sets file owners
+    # and then drops to an unprivileged user, so it can't run on a read-only
+    # root filesystem or without these capabilities.
     cap_drop:
       - ALL
-    read_only: true
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     tmpfs:
       - /tmp
       - /run
@@ -247,7 +258,14 @@ services:
       - "8080:8888"  # SnappyMail internal port is 8888
     volumes:
       - snappymail-data:/var/lib/snappymail
-      - ./webmail/snappymail/domains/default.json:/var/lib/snappymail/data/_data_/_default_/domains/default.json:ro
+      - ./webmail/snappymail/domains/default.json:/etc/darkpipe/snappymail-default-domain.json:ro
+    # Copy DarkPipe's mail server settings into place on each start. They can't
+    # be mounted there directly: the startup script changes the owner of
+    # everything under /var/lib/snappymail and stops if a file is read-only.
+    command:
+      - /bin/sh
+      - -c
+      - 'd=/var/lib/snappymail/_data_/_default_/domains && mkdir -p "$$d" && cp /etc/darkpipe/snappymail-default-domain.json "$$d/default.json" && exec /entrypoint.sh'
     environment:
       - UPLOAD_MAX_SIZE=25M
       - LOG_TO_STDOUT=true
@@ -277,8 +295,15 @@ services:
     init: true
     security_opt:
       - no-new-privileges:true
+    # The image's startup script takes ownership of /data and then drops to the
+    # radicale user.
     cap_drop:
       - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
     read_only: true
     tmpfs:
       - /tmp
@@ -287,7 +312,7 @@ services:
     volumes:
       - ./caldav-carddav/radicale/config:/config:ro
       - ./caldav-carddav/radicale/rights:/etc/radicale/rights:ro
-      - ./caldav-carddav/radicale/users:/data/users:ro
+      - ./caldav-carddav/radicale/users:/etc/radicale/users:ro
       - radicale-data:/data/collections
     environment:
       - RADICALE_CONFIG=/config/config

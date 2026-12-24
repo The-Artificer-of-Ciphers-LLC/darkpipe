@@ -43,14 +43,14 @@ services:
     profiles: ["snappymail"]
     volumes:
       - snappymail-data:/var/lib/snappymail
-      - ./webmail/snappymail/domains/default.json:/var/lib/snappymail/data/_data_/_default_/domains/default.json:ro,z
+      - ./webmail/snappymail/domains/default.json:/etc/darkpipe/snappymail-default-domain.json:ro,z
 
   radicale:
     profiles: ["radicale"]
     volumes:
       - ./caldav-carddav/radicale/config:/config:ro,z
       - ./caldav-carddav/radicale/rights:/etc/radicale/rights:ro,z
-      - ./caldav-carddav/radicale/users:/data/users:ro,z
+      - ./caldav-carddav/radicale/users:/etc/radicale/users:ro,z
       - radicale-data:/data/collections
 
   rspamd:

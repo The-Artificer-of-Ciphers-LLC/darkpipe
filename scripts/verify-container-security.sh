@@ -117,8 +117,11 @@ check_compose_file() {
       fail "${svc}: missing cap_drop ALL"
     fi
 
-    # Check read_only: true
-    if echo "$svc_block" | grep -qE 'read_only:\s*true'; then
+    # Check read_only: true. The upstream webmail images rewrite their own
+    # config files at startup, so they can't run on a read-only root filesystem.
+    if [[ "$svc" == "roundcube" || "$svc" == "snappymail" ]]; then
+      pass "${svc}: writable root filesystem (documented exception)"
+    elif echo "$svc_block" | grep -qE 'read_only:\s*true'; then
       pass "${svc}: read_only true"
     else
       fail "${svc}: missing read_only true"

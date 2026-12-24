@@ -15,13 +15,20 @@
         "port": 587,
         "secure": "TLS",
         "shortLogin": false,
-        "auth": true,
+        "useAuth": true,
         "setSender": false,
         "ssl": {
             "verify_peer": false,
             "verify_peer_name": false,
             "allow_self_signed": true
         }
+    },
+    "Sieve": {
+        "host": "mail-server",
+        "port": 4190,
+        "secure": "TLS",
+        "shortLogin": false,
+        "enabled": false
     },
     "whiteList": ""
 }

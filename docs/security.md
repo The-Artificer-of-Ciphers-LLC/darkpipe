@@ -39,7 +39,7 @@ The cloud relay is intentionally designed as a pass-through gateway. Mail arrive
 5. **Container hardening**
    - All containers run with `no-new-privileges` security option
    - Linux capabilities dropped (`cap_drop: ALL`) with selective re-add only where needed
-   - Read-only root filesystems (`read_only: true`) with explicit tmpfs mounts for writable paths
+   - Read-only root filesystems (`read_only: true`) with explicit tmpfs mounts for writable paths, except the two webmail containers
    - Container HEALTHCHECK instructions in all custom Dockerfiles
    - Podman's rootless mode provides additional security isolation by running containers without root privileges (see [Podman platform guide](../deploy/platform-guides/podman.md))
 
@@ -68,11 +68,14 @@ All containers drop all Linux capabilities (`cap_drop: ALL`) and selectively re-
 | stalwart | NET_BIND_SERVICE | Binds ports 25, 587, 993 |
 | maddy | NET_BIND_SERVICE | Binds ports 25, 587, 993 |
 | postfix-dovecot | NET_BIND_SERVICE, DAC_OVERRIDE, CHOWN, SETGID, SETUID, KILL | Root required for Postfix mail delivery |
-| roundcube, snappymail, rspamd, redis, radicale, profile-server | (none) | No privileged operations needed |
+| roundcube | CHOWN, DAC_OVERRIDE, SETGID, SETUID | Startup script unpacks Roundcube and sets file owners, then Apache drops to `www-data` |
+| snappymail | CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID | Startup script sets data file owners and modes, then PHP drops to `www-data` |
+| radicale | CHOWN, DAC_OVERRIDE, SETGID, SETUID | Startup script takes ownership of `/data`, then drops to `radicale` |
+| rspamd, redis, profile-server | (none) | No privileged operations needed |
 
 ### Read-Only Filesystems
 
-All containers use `read_only: true` root filesystems. Writable paths are provided as explicit tmpfs mounts:
+All containers except the two webmail options use `read_only: true` root filesystems. Writable paths are provided as explicit tmpfs mounts:
 
 ```yaml
 read_only: true
@@ -82,6 +85,8 @@ tmpfs:
 ```
 
 Mail servers and Postfix have additional tmpfs mounts for spool directories.
+
+`roundcube` and `snappymail` run on a writable root filesystem, because their upstream images rewrite their own web server and PHP settings at startup and stop working if they can't.
 
 ### Security Options
 
