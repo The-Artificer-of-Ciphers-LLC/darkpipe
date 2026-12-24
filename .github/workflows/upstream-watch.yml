@@ -153,7 +153,11 @@ jobs:
           git checkout -B "$BRANCH"
           git add deploy/upstream-containers.json
           git commit -m "chore(containers): update upstream container manifest"
-          git push --force-with-lease origin "$BRANCH"
+          # checkout tracks only main, so a bare --force-with-lease has nothing to
+          # compare with and refuses a branch left by an earlier run. Pass the
+          # remote branch's current commit (empty means it must not exist yet).
+          REMOTE_SHA=$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)
+          git push --force-with-lease="${BRANCH}:${REMOTE_SHA}" origin "$BRANCH"
 
           cat > pr-body.md <<'EOF'
           ## Upstream Container Updates
