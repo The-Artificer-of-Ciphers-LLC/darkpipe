@@ -28,7 +28,8 @@
 # Nothing here deletes the old volumes or the backup. Remove them yourself
 # once mail, folders and logins look right.
 #
-# Keep the Stalwart version on both sides the same (DarkPipe pins v1.2).
+# The affected releases ran Stalwart 1.2; DarkPipe now pins v1.3, and a 1.2.4
+# dump loads in 1.3.2.
 # Stalwart does not promise that a dump from one version loads in another.
 
 set -euo pipefail

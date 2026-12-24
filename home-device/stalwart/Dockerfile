@@ -6,7 +6,7 @@
 # in the data store. The entrypoint wrapper applies DarkPipe's settings from
 # plan.ndjson.tmpl with stalwart-cli whenever they change.
 
-ARG STALWART_IMAGE=stalwartlabs/stalwart:v1.2
+ARG STALWART_IMAGE=stalwartlabs/stalwart:v1.3
 ARG STALWART_CLI_IMAGE=stalwartlabs/cli:2.0
 
 FROM ${STALWART_CLI_IMAGE} AS cli

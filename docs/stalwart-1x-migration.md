@@ -133,7 +133,7 @@ As far as the release files show, the `stalwart` profile could not start in Dark
 
 ## Notes
 
-- Keep the Stalwart version the same on both sides. DarkPipe pins `stalwartlabs/stalwart:v1.2`, and `latest` was 1.2 during the affected releases. Stalwart doesn't promise that a dump from one version loads in another.
+- The affected releases ran Stalwart 1.2, so use `stalwartlabs/stalwart:v1.2` to dump their volumes, as above. DarkPipe now pins `stalwartlabs/stalwart:v1.3`. Loading a 1.2.4 dump into 1.3.2 worked in testing, but Stalwart doesn't promise that a dump from one version loads in another, so keep the backup until you've checked your mail.
 - The dump leaves out the search index, which is why step 4 rebuilds it. Search fills in within a minute or two on a small install.
 - Listeners that the old install had beyond DarkPipe's four (for example POP3 on 995 or ManageSieve on 4190) stay in Stalwart's settings. Compose doesn't publish those ports, so they can't be reached from outside the Docker network. Remove them in the web admin if you don't want them.
 - Nothing in these steps deletes the old volumes or the backup. Cleanup is up to you.
