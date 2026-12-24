@@ -179,11 +179,14 @@ jobs:
           name: bin-profile-server-${{ matrix.os }}-${{ matrix.arch }}
           path: home-device/profiles/profile-server-${{ matrix.os }}-${{ matrix.arch }}
 
+  # A called workflow sees the caller's event name (push, schedule and so on),
+  # never "workflow_call", so publishing is decided by inputs.publish instead.
+  # It is empty, and so false, on a manual workflow_dispatch run.
   build-images:
     needs: [preflight]
     uses: ./.github/workflows/build-prebuilt.yml
     with:
-      push: ${{ github.event_name == 'push' || (github.event_name == 'workflow_call' && inputs.publish) }}
+      push: ${{ github.event_name == 'push' || inputs.publish }}
       tag: ${{ inputs.release_tag || github.ref_name }}
     permissions:
       packages: write
@@ -192,7 +195,7 @@ jobs:
   # Checkpoint 3: Verify binaries & multi-arch GHCR manifests, then stage draft release
   verify-and-stage-draft:
     needs: [build-setup-tool, build-dns-tool, build-profile-server, build-images]
-    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_call' && inputs.publish) }}
+    if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -356,7 +359,7 @@ jobs:
   # Checkpoint 4: Publish release only after all checks, builds, and draft staging succeed
   publish-release:
     needs: [verify-and-stage-draft]
-    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_call' && inputs.publish) }}
+    if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
     steps:
       - name: Re-verify draft release and publish
