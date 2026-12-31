@@ -12,8 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
-	"strings"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -155,22 +153,4 @@ func sanitizeMessageIDToKey(messageID string) string {
 	hashHex := hex.EncodeToString(hash[:])
 
 	return fmt.Sprintf("darkpipe/queue/%s", hashHex)
-}
-
-// sanitizeForFilesystem is a fallback approach that replaces unsafe characters.
-// Not used in favor of hash-based approach, but kept for reference.
-func sanitizeForFilesystem(s string) string {
-	// Remove angle brackets
-	s = strings.Trim(s, "<>")
-
-	// Replace unsafe characters with underscores
-	reg := regexp.MustCompile(`[^a-zA-Z0-9\-._]`)
-	s = reg.ReplaceAllString(s, "_")
-
-	// Truncate to reasonable length
-	if len(s) > 200 {
-		s = s[:200]
-	}
-
-	return s
 }

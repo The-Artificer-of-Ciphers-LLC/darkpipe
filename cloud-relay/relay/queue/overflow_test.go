@@ -69,39 +69,6 @@ func TestOverflowKeyGeneration(t *testing.T) {
 	}
 }
 
-func TestSanitizeForFilesystem(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{
-			name:  "Remove angle brackets",
-			input: "<message@example.com>",
-			want:  "message_example.com",
-		},
-		{
-			name:  "Replace @ symbol",
-			input: "user@domain.com",
-			want:  "user_domain.com",
-		},
-		{
-			name:  "Keep safe characters",
-			input: "safe-file_name.123",
-			want:  "safe-file_name.123",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := sanitizeForFilesystem(tt.input)
-			if got != tt.want {
-				t.Errorf("sanitizeForFilesystem(%q) = %q, want %q", tt.input, got, tt.want)
-			}
-		})
-	}
-}
-
 // Note: Full S3 integration tests (actual upload/download/delete) require a live S3/MinIO endpoint.
 // These tests can be added with build tag `//go:build integration` for CI/CD environments
 // that provide test S3 infrastructure.

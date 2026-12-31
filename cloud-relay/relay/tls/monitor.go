@@ -117,6 +117,9 @@ func (m *TLSMonitor) processLogLine(ctx context.Context, line string) {
 }
 
 func (m *TLSMonitor) sendEvent(ctx context.Context, eventType, message, line string) {
+	if m.notifier == nil {
+		return
+	}
 	event := notify.Event{
 		Type:      eventType,
 		Domain:    extractDomain(line),

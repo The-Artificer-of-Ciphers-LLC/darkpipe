@@ -42,6 +42,7 @@ type VerifyResult struct {
 	Violations   []Violation // List of persisted mail files found
 	ScannedPaths []string    // Paths that were scanned
 	ScannedAt    time.Time   // When the scan completed
+	Err          error       // Non-nil when the scan itself failed
 }
 
 // VerifyNoPersistedMail scans Postfix queue directories for lingering mail files.
@@ -156,9 +157,9 @@ func WatchAndVerify(ctx context.Context, interval time.Duration, queueDir string
 		case <-ticker.C:
 			result, err := VerifyNoPersistedMail(queueDir)
 			if err != nil {
-				// On error, create a synthetic result indicating the problem
 				alertFunc(VerifyResult{
 					Clean:      false,
+					Err:        err,
 					ScannedAt:  time.Now().UTC(),
 					Violations: []Violation{},
 				})
