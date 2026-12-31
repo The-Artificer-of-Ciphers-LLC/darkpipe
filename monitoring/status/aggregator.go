@@ -94,18 +94,31 @@ type StatusAggregator struct {
 }
 
 // NewStatusAggregator creates a new status aggregator with dependency injection
+// and the default health evaluation policy.
 func NewStatusAggregator(
 	healthChecker HealthChecker,
 	queueFunc func() (*queue.QueueStats, error),
 	deliveryTracker DeliveryTracker,
 	certWatcher CertWatcher,
 ) *StatusAggregator {
+	return NewStatusAggregatorWithPolicy(healthChecker, queueFunc, deliveryTracker, certWatcher, healtheval.Policy{})
+}
+
+// NewStatusAggregatorWithPolicy creates a new status aggregator with an explicit
+// health evaluation policy.
+func NewStatusAggregatorWithPolicy(
+	healthChecker HealthChecker,
+	queueFunc func() (*queue.QueueStats, error),
+	deliveryTracker DeliveryTracker,
+	certWatcher CertWatcher,
+	policy healtheval.Policy,
+) *StatusAggregator {
 	return &StatusAggregator{
-		health:   healthChecker,
-		queue:    queueFunc,
-		delivery: deliveryTracker,
-		certs:    certWatcher,
-		evaluator: healtheval.New(healtheval.Policy{}),
+		health:    healthChecker,
+		queue:     queueFunc,
+		delivery:  deliveryTracker,
+		certs:     certWatcher,
+		evaluator: healtheval.New(policy),
 	}
 }
 

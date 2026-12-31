@@ -13,14 +13,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/darkpipe/darkpipe/monitoring/alert"
-	"github.com/darkpipe/darkpipe/monitoring/cert"
-	"github.com/darkpipe/darkpipe/monitoring/delivery"
-	"github.com/darkpipe/darkpipe/monitoring/health"
-	"github.com/darkpipe/darkpipe/monitoring/queue"
-	"github.com/darkpipe/darkpipe/monitoring/status"
+	"github.com/darkpipe/darkpipe/monitoring/runtime"
 	"github.com/darkpipe/darkpipe/profiles/pkg/apppassword"
-	"github.com/darkpipe/darkpipe/profiles/pkg/authpolicy"
 	"github.com/darkpipe/darkpipe/profiles/pkg/mobileconfig"
 	"github.com/darkpipe/darkpipe/profiles/pkg/onboarding"
 	"github.com/darkpipe/darkpipe/profiles/pkg/qrcode"
@@ -29,19 +23,15 @@ import (
 //go:embed templates/*.html static/*.css
 var embedFS embed.FS
 
-// Server encapsulates the profile HTTP server, onboarding/auth modules, and monitoring loops.
+// Server encapsulates the profile HTTP server, onboarding/auth modules, and monitoring runtime.
 type Server struct {
-	config          Config
-	handler         http.Handler
-	tokenStore      *qrcode.MemoryTokenStore
-	appPassStore    apppassword.Store
-	auth            authpolicy.Module
-	onboarding      onboarding.Module
-	healthChecker   *health.Checker
-	aggregator      *status.StatusAggregator
-	deliveryTracker *delivery.DeliveryTracker
-	notifier        *alert.AlertNotifier
-	alertInterval   time.Duration
+	config       Config
+	handler      http.Handler
+	tokenStore   *qrcode.MemoryTokenStore
+	appPassStore apppassword.Store
+	auth         authVerifier
+	onboarding   onboarding.Module
+	monitor      *runtime.Runtime
 }
 
 // New constructs a Server with all dependencies wired and templates parsed.
@@ -80,31 +70,30 @@ func New(cfg Config) (*Server, error) {
 		CalDAVPort:    cfg.CalDAVPort,
 		CardDAVPort:   cfg.CardDAVPort,
 	})
-	auth := authpolicy.New(authpolicy.Config{
+	auth := newAuthPolicy(authConfig{
 		AdminUser: cfg.AdminUser,
 		AdminPass: cfg.AdminPass,
 	})
 
-	mailHost := resolveMailServerHost(cfg.MailServerHost, cfg.MailServerType)
-	healthChecker := health.NewChecker()
-	healthChecker.RegisterCheck("postfix", health.NewPostfixChecker(mailHost))
-	healthChecker.RegisterCheck("imap", health.NewIMAPChecker(mailHost))
-	if cfg.MonitorTunnel {
-		healthChecker.RegisterCheck("tunnel", health.CheckTunnel)
+	monCfg := cfg.Monitor
+	if monCfg.MailServerType == "" {
+		monCfg.MailServerType = cfg.MailServerType
 	}
+	if monCfg.MailServerHost == "" {
+		monCfg.MailServerHost = resolveMailServerHost(cfg.MailServerHost, cfg.MailServerType)
+	}
+	if monCfg.Hostname == "" {
+		monCfg.Hostname = cfg.Hostname
+	}
+	if cfg.AlertInterval > 0 {
+		monCfg.AlertInterval = cfg.AlertInterval
+	}
+	monCfg.StatusTemplate = statusTmpl
 
-	deliveryTracker := delivery.NewDeliveryTracker(0)
-	aggregator := status.NewStatusAggregator(
-		healthChecker,
-		queue.GetQueueStats,
-		deliveryTracker,
-		cert.NewCertWatcher(cfg.MonitorCertPaths),
-	)
-	notifier := newAlertNotifier(cfg)
-
-	alertInterval := cfg.AlertInterval
-	if alertInterval <= 0 {
-		alertInterval = 5 * time.Minute
+	monitor, err := runtime.New(monCfg)
+	if err != nil {
+		_ = tokenStore.Close()
+		return nil, fmt.Errorf("init monitoring runtime: %w", err)
 	}
 
 	profileHandler := &ProfileHandler{
@@ -121,20 +110,16 @@ func New(cfg Config) (*Server, error) {
 	}
 
 	mux := http.NewServeMux()
-	registerProfileRoutes(mux, profileHandler, webUI, auth, healthChecker, aggregator, statusTmpl)
+	registerProfileRoutes(mux, profileHandler, webUI, auth, monitor, statusTmpl)
 
 	return &Server{
-		config:          cfg,
-		handler:         LogRequest(mux),
-		tokenStore:      tokenStore,
-		appPassStore:    appPassStore,
-		auth:            auth,
-		onboarding:      onboard,
-		healthChecker:   healthChecker,
-		aggregator:      aggregator,
-		deliveryTracker: deliveryTracker,
-		notifier:        notifier,
-		alertInterval:   alertInterval,
+		config:       cfg,
+		handler:      LogRequest(mux),
+		tokenStore:   tokenStore,
+		appPassStore: appPassStore,
+		auth:         auth,
+		onboarding:   onboard,
+		monitor:      monitor,
 	}, nil
 }
 
@@ -153,19 +138,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}()
 
-	if s.config.MonitorHealthcheckURL != "" {
-		pinger := status.NewHealthchecksPinger(s.config.MonitorHealthcheckURL, 0)
-		go pinger.Run(runCtx, func() (*status.SystemStatus, error) {
-			return s.aggregator.GetStatus(runCtx)
-		})
-		log.Printf("Push monitoring enabled (URL: %s)", s.config.MonitorHealthcheckURL)
-	}
-
-	if s.notifier != nil {
-		go s.runAlertLoop(runCtx, s.alertInterval)
-	}
-
-	go delivery.StartLogIngestion(runCtx, s.config.MonitorLogPath, s.deliveryTracker)
+	s.monitor.Run(runCtx)
 
 	port := s.config.Port
 	if port == "" {
@@ -244,9 +217,8 @@ func registerProfileRoutes(
 	mux *http.ServeMux,
 	handler *ProfileHandler,
 	webUI *WebUIHandler,
-	auth authpolicy.Module,
-	healthChecker *health.Checker,
-	aggregator *status.StatusAggregator,
+	auth authVerifier,
+	monitor *runtime.Runtime,
 	statusTmpl *template.Template,
 ) {
 	mux.HandleFunc("/profile/download", handler.HandleProfileDownload)
@@ -254,76 +226,15 @@ func registerProfileRoutes(
 	mux.HandleFunc("/.well-known/autoconfig/mail/config-v1.1.xml", handler.HandleAutoconfig)
 	mux.HandleFunc("/autodiscover/autodiscover.xml", handler.HandleAutodiscover)
 	mux.HandleFunc("/health", handler.HandleHealth)
-	mux.HandleFunc("/health/live", health.LivenessHandler(healthChecker))
-	mux.HandleFunc("/health/ready", health.ReadinessHandler(healthChecker))
 	mux.HandleFunc("/qr/generate", basicAuthMiddleware(auth, "QR Generation", false, handler.HandleQRGenerate))
 	mux.HandleFunc("/qr/image", basicAuthMiddleware(auth, "QR Generation", false, handler.HandleQRImage))
 
-	mux.HandleFunc("/status", basicAuthMiddleware(auth, "QR Generation", false, status.HandleDashboard(aggregator, statusTmpl)))
-	mux.HandleFunc("/status/api", basicAuthMiddleware(auth, "QR Generation", false, status.HandleStatusAPI(aggregator)))
+	monitor.RegisterHandlers(mux, func(next http.HandlerFunc) http.HandlerFunc {
+		return basicAuthMiddleware(auth, "QR Generation", false, next)
+	}, statusTmpl)
 
 	mux.HandleFunc("/devices", webUI.HandleDeviceList)
 	mux.HandleFunc("/devices/add", webUI.HandleAddDevice)
 	mux.HandleFunc("/devices/revoke", webUI.HandleRevokeDevice)
 	mux.HandleFunc("/static/", webUI.ServeStatic)
-}
-
-func newAlertNotifier(cfg Config) *alert.AlertNotifier {
-	var channels []alert.AlertChannel
-	if cfg.MonitorAlertEmail != "" {
-		smtpAddr := cfg.MonitorSMTPAddr
-		if smtpAddr == "" {
-			smtpAddr = "localhost:25"
-		}
-		from := cfg.MonitorAlertFrom
-		if from == "" {
-			from = "darkpipe@localhost"
-		}
-		channels = append(channels, alert.NewEmailChannel(alert.EmailConfig{
-			SMTPAddr: smtpAddr,
-			From:     from,
-			To:       cfg.MonitorAlertEmail,
-		}))
-	}
-	if cfg.MonitorWebhookURL != "" {
-		channels = append(channels, alert.NewWebhookChannel(cfg.MonitorWebhookURL))
-	}
-	if cfg.MonitorCLIAlertPath != "" {
-		channels = append(channels, alert.NewCLIFileChannel(cfg.MonitorCLIAlertPath))
-	}
-	if len(channels) == 0 {
-		return nil
-	}
-	return alert.NewAlertNotifier(channels, alert.NewRateLimiter(0))
-}
-
-func (s *Server) runAlertLoop(ctx context.Context, interval time.Duration) {
-	if interval <= 0 {
-		interval = 5 * time.Minute
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.evaluateAndSendAlerts(ctx)
-		}
-	}
-}
-
-func (s *Server) evaluateAndSendAlerts(ctx context.Context) {
-	if s.notifier == nil || s.aggregator == nil {
-		return
-	}
-	sysStatus, err := s.aggregator.GetStatus(ctx)
-	if err != nil || sysStatus == nil {
-		return
-	}
-
-	if err := s.notifier.DispatchEvaluation(ctx, sysStatus.Evaluation()); err != nil {
-		log.Printf("WARNING: Failed to dispatch alerts: %v", err)
-	}
 }

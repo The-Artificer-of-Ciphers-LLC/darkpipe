@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/darkpipe/darkpipe/profiles/pkg/apppassword"
-	"github.com/darkpipe/darkpipe/profiles/pkg/authpolicy"
 	"github.com/darkpipe/darkpipe/profiles/pkg/onboarding"
 	"github.com/darkpipe/darkpipe/profiles/pkg/qrcode"
 )
@@ -329,10 +328,10 @@ type stubAuthPolicy struct{}
 
 func (stubAuthPolicy) Verify(username, password string, requireEmailUsername bool) (string, error) {
 	if password != "secret" {
-		return "", authpolicy.ErrUnauthorized{}
+		return "", errAuthUnauthorized{}
 	}
 	if requireEmailUsername && !strings.Contains(username, "@") {
-		return "", authpolicy.ErrPolicyViolation{Reason: "email required"}
+		return "", errAuthPolicyViolation{Reason: "email required"}
 	}
 	return username, nil
 }
@@ -442,5 +441,29 @@ func TestServerRunGracefulShutdown(t *testing.T) {
 	// Subsequent Close() is safe and idempotent.
 	if err := srv.tokenStore.Close(); err != nil {
 		t.Fatalf("tokenStore.Close() error = %v", err)
+	}
+}
+
+func TestDefaultAuthPolicyVerify(t *testing.T) {
+	t.Parallel()
+
+	mod := newAuthPolicy(authConfig{AdminUser: "admin@example.com", AdminPass: "s3cr3t"})
+
+	if user, err := mod.Verify("admin@example.com", "s3cr3t", true); err != nil || user != "admin@example.com" {
+		t.Fatalf("Verify valid = (%q, %v), want (admin@example.com, nil)", user, err)
+	}
+	if _, err := mod.Verify("admin@example.com", "wrong", false); err != (errAuthUnauthorized{}) {
+		t.Fatalf("Verify wrong pass = %v, want errAuthUnauthorized", err)
+	}
+	if _, err := mod.Verify("other@example.com", "s3cr3t", false); err != (errAuthUnauthorized{}) {
+		t.Fatalf("Verify wrong user = %v, want errAuthUnauthorized", err)
+	}
+	if _, err := mod.Verify("admin", "s3cr3t", true); err == nil {
+		t.Fatal("Verify non-email with requireEmailUsername=true succeeded, want errAuthPolicyViolation")
+	}
+
+	unconfigured := newAuthPolicy(authConfig{})
+	if _, err := unconfigured.Verify("admin", "s3cr3t", false); err == nil {
+		t.Fatal("Verify unconfigured succeeded, want errAuthMisconfigured")
 	}
 }
