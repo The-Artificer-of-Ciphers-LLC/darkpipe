@@ -41,6 +41,7 @@ jobs:
     outputs:
       should_release: ${{ steps.eval.outputs.should_release }}
       next_tag: ${{ steps.eval.outputs.next_tag }}
+      release_sha: ${{ steps.eval.outputs.release_sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -146,9 +147,12 @@ jobs:
           VERSION="${LATEST_TAG#v}"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
           NEXT_TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+          RELEASE_SHA=$(git rev-parse HEAD)
           echo "Next point release tag: $NEXT_TAG"
+          echo "Release target SHA: $RELEASE_SHA"
           echo "should_release=true" >> "$GITHUB_OUTPUT"
           echo "next_tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_sha=${RELEASE_SHA}" >> "$GITHUB_OUTPUT"
 
   release:
     name: Build & Publish Point Release
@@ -157,6 +161,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       release_tag: ${{ needs.prepare.outputs.next_tag }}
+      release_ref: ${{ needs.prepare.outputs.release_sha }}
       publish: true
     permissions:
       contents: write

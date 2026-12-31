@@ -13,6 +13,11 @@ on:
         required: false
         type: string
         default: ''
+      ref:
+        description: 'Git ref or commit SHA to check out (defaults to github.sha)'
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       push:
@@ -34,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - uses: docker/setup-qemu-action@v4
 
@@ -128,6 +135,8 @@ jobs:
             calendar: radicale
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - uses: docker/setup-qemu-action@v4
 
@@ -211,6 +220,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - uses: docker/setup-qemu-action@v4
 
