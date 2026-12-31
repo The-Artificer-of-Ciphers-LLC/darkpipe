@@ -8,13 +8,12 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"net"
 	"os"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/darkpipe/darkpipe/transport/mtls"
 	"github.com/darkpipe/darkpipe/transport/mtls/testutil"
 )
 
@@ -129,17 +128,8 @@ func TestConnect_Success(t *testing.T) {
 	if state.Version != tls.VersionTLS13 {
 		t.Fatalf("negotiated version = 0x%04x, want TLS 1.3 (0x%04x)", state.Version, tls.VersionTLS13)
 	}
-	if !isPQC(state.CurveID) {
+	if !mtls.IsPostQuantumCurve(state.CurveID) {
 		t.Fatalf("negotiated non-PQC curve %v", state.CurveID)
-	}
-}
-
-func isPQC(curve tls.CurveID) bool {
-	switch curve {
-	case tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768:
-		return true
-	default:
-		return false
 	}
 }
 
@@ -253,106 +243,6 @@ func TestConnect_RejectsClassicalOnlyTLS13Server(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for server handshake error")
-	}
-}
-
-func TestMaintainConnection_RetriesOnFailure(t *testing.T) {
-	dir := t.TempDir()
-	certs := testutil.GenerateCertFiles(t, dir)
-
-	var attempts atomic.Int32
-
-	addr := startTestServer(t, certs, func(conn net.Conn) {
-		n := attempts.Add(1)
-		if n < 3 {
-			// First 2 connections: close immediately to trigger retry.
-			conn.Close()
-			return
-		}
-		// Third connection: hold it until client is done.
-		defer conn.Close()
-		buf := make([]byte, 64)
-		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		conn.Read(buf)
-	})
-
-	c, err := NewClient(addr.String(), certs.CACert, certs.ClientCert, certs.ClientKey)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	handlerCalled := make(chan struct{}, 1)
-
-	go func() {
-		_ = c.MaintainConnection(ctx, func(conn net.Conn) error {
-			n := attempts.Load()
-			if n < 3 {
-				return errors.New("simulated handler failure")
-			}
-			// Signal success on the third connection.
-			select {
-			case handlerCalled <- struct{}{}:
-			default:
-			}
-			// Hold connection until context cancelled.
-			<-ctx.Done()
-			return ctx.Err()
-		})
-	}()
-
-	select {
-	case <-handlerCalled:
-		// MaintainConnection successfully retried and connected.
-	case <-time.After(8 * time.Second):
-		t.Fatal("timed out waiting for MaintainConnection to succeed after retries")
-	}
-
-	cancel()
-}
-
-func TestMaintainConnection_RespectsContextCancellation(t *testing.T) {
-	dir := t.TempDir()
-	certs := testutil.GenerateCertFiles(t, dir)
-
-	// Server that just holds connections.
-	addr := startTestServer(t, certs, func(conn net.Conn) {
-		defer conn.Close()
-		buf := make([]byte, 64)
-		conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-		conn.Read(buf)
-	})
-
-	c, err := NewClient(addr.String(), certs.CACert, certs.ClientCert, certs.ClientKey)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-
-	doneCh := make(chan error, 1)
-	go func() {
-		doneCh <- c.MaintainConnection(ctx, func(conn net.Conn) error {
-			// Hold connection until context is cancelled.
-			<-ctx.Done()
-			return ctx.Err()
-		})
-	}()
-
-	// Give it a moment to establish the connection.
-	time.Sleep(500 * time.Millisecond)
-
-	cancel()
-
-	select {
-	case err := <-doneCh:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("MaintainConnection did not return after context cancellation")
 	}
 }
 

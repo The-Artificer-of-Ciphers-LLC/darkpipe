@@ -31,23 +31,23 @@ func CheckTunnel(ctx context.Context) CheckResult {
 
 	switch transportType {
 	case "wireguard":
-		cfg := &health.WireGuardConfig{
+		cfg := health.WireGuardConfig{
 			DeviceName:      os.Getenv("WG_DEVICE_NAME"),
 			MaxHandshakeAge: 5 * time.Minute,
 		}
 		if cfg.DeviceName == "" {
 			cfg.DeviceName = "wg0"
 		}
-		status = health.Check(health.WireGuard, cfg)
+		status = health.CheckWireGuard(ctx, cfg)
 
 	case "mtls":
-		cfg := &health.MTLSConfig{
+		cfg := health.MTLSConfig{
 			ServerAddr: os.Getenv("MTLS_SERVER"),
 			CACertPath: os.Getenv("MTLS_CA_CERT"),
 			CertPath:   os.Getenv("MTLS_CLIENT_CERT"),
 			KeyPath:    os.Getenv("MTLS_CLIENT_KEY"),
 		}
-		status = health.Check(health.MTLS, cfg)
+		status = health.CheckMTLS(ctx, cfg)
 
 	default:
 		result.Status = "error"

@@ -6,19 +6,20 @@
 // DarkPipe's alternative transport. The server requires mutual TLS -- every
 // connecting client must present a certificate signed by the same internal CA.
 //
-// TLS configuration strictly enforces TLS 1.3 and NIST FIPS 203 ML-KEM hybrid
-// key exchange (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768),
-// rejecting TLS 1.2 and classical-only key exchange downgrades.
+// TLS configuration strictly enforces TLS 1.3 and NIST FIPS 203 ML-KEM
+// key exchange (MLKEM1024, SecP384r1MLKEM1024, X25519MLKEM768,
+// SecP256r1MLKEM768), rejecting TLS 1.2 and classical-only key exchange
+// downgrades.
 package server
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"log"
 	"net"
-	"os"
 	"sync"
+
+	"github.com/darkpipe/darkpipe/transport/mtls"
 )
 
 // Server is an mTLS listener that enforces RequireAndVerifyClientCert.
@@ -38,36 +39,9 @@ type Server struct {
 // serverCertPath: PEM file containing the server's certificate
 // serverKeyPath:  PEM file containing the server's private key
 func NewServer(listenAddr, caCertPath, serverCertPath, serverKeyPath string) (*Server, error) {
-	// Load CA certificate for client verification.
-	caCert, err := os.ReadFile(caCertPath)
+	tlsConfig, err := mtls.NewServerTLSConfig(caCertPath, serverCertPath, serverKeyPath)
 	if err != nil {
-		return nil, fmt.Errorf("load CA cert %s: %w", caCertPath, err)
-	}
-
-	clientCAs := x509.NewCertPool()
-	if !clientCAs.AppendCertsFromPEM(caCert) {
-		return nil, fmt.Errorf("failed to parse CA certificate from %s", caCertPath)
-	}
-
-	// Load server certificate and key.
-	serverCert, err := tls.LoadX509KeyPair(serverCertPath, serverKeyPath)
-	if err != nil {
-		return nil, fmt.Errorf("load server cert/key: %w", err)
-	}
-
-	tlsConfig := &tls.Config{
-		Certificates: []tls.Certificate{serverCert},
-		ClientAuth:   tls.RequireAndVerifyClientCert,
-		ClientCAs:    clientCAs,
-		MinVersion:   tls.VersionTLS13,
-		// Strictly enforce TLS 1.3 + NIST FIPS 203 ML-KEM hybrid key exchange;
-		// disallow TLS 1.2 and classical-only key exchange downgrades.
-		CurvePreferences: []tls.CurveID{
-			tls.MLKEM1024,
-			tls.SecP384r1MLKEM1024,
-			tls.X25519MLKEM768,
-			tls.SecP256r1MLKEM768,
-		},
+		return nil, err
 	}
 
 	return &Server{
