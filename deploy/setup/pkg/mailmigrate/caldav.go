@@ -133,54 +133,94 @@ func (c *CalDAVSync) SyncCalendar(ctx context.Context, sourcePath, destPath stri
 		c.OnCalendarStart(sourcePath, total)
 	}
 
-	for i, obj := range objects {
-		// Extract UID from iCal data
-		uid, err := extractEventUID(obj.Data)
-		if err != nil {
-			log.Printf("Warning: failed to extract UID from event: %v", err)
-			result.Errors++
-			continue
-		}
+	events := make([]*ical.Calendar, len(objects))
+	for i := range objects {
+		events[i] = objects[i].Data
+	}
 
-		// Check if already migrated
-		if c.State.IsCalEventMigrated(uid) {
-			result.Skipped++
-			if c.OnProgress != nil {
-				c.OnProgress(sourcePath, i+1, total)
-			}
-			continue
-		}
-
-		// PUT event to destination
-		eventPath := fmt.Sprintf("%s/%s.ics", destPath, uid)
-		_, err = c.Dest.PutCalendarObject(ctx, eventPath, obj.Data, nil)
-		if err != nil {
-			log.Printf("Warning: failed to put event %s: %v", uid, err)
-			result.Errors++
-			continue
-		}
-
-		// Mark as migrated
-		if err := c.State.MarkCalEventMigrated(uid); err != nil {
-			log.Printf("Warning: failed to mark event %s as migrated: %v", uid, err)
-		}
-
-		result.Migrated++
-		if c.OnProgress != nil {
-			c.OnProgress(sourcePath, i+1, total)
+	var onProgress func(current, total int)
+	if c.OnProgress != nil {
+		onProgress = func(current, total int) {
+			c.OnProgress(sourcePath, current, total)
 		}
 	}
 
-	// Save state after calendar completion
-	if err := c.State.Save(); err != nil {
-		log.Printf("Warning: failed to save state: %v", err)
-	}
+	counts := upsertCalendarEvents(ctx, c.Dest, destPath, events, c.State, onProgress)
+	result.Migrated = counts.migrated
+	result.Skipped = counts.skipped
+	result.Errors = counts.errors
 
 	if c.OnCalendarDone != nil {
 		c.OnCalendarDone(sourcePath)
 	}
 
 	return result, nil
+}
+
+type eventSyncCounts struct {
+	migrated int
+	skipped  int
+	errors   int
+}
+
+// upsertCalendarEvents writes iCalendar events to destPath, skipping events already recorded in state.
+func upsertCalendarEvents(ctx context.Context, dest *caldav.Client, destPath string, events []*ical.Calendar, state *MigrationState, onProgress func(current, total int)) eventSyncCounts {
+	var counts eventSyncCounts
+	total := len(events)
+
+	for i, cal := range events {
+		if cal == nil {
+			counts.errors++
+			continue
+		}
+
+		uid, err := extractEventUID(cal)
+		if err != nil {
+			log.Printf("Warning: failed to extract UID from event: %v", err)
+			counts.errors++
+			continue
+		}
+
+		if state != nil && state.IsCalEventMigrated(uid) {
+			counts.skipped++
+			if onProgress != nil {
+				onProgress(i+1, total)
+			}
+			continue
+		}
+
+		eventPath := fmt.Sprintf("%s/%s.ics", destPath, uid)
+		if _, err := dest.PutCalendarObject(ctx, eventPath, cal, nil); err != nil {
+			log.Printf("Warning: failed to put event %s: %v", uid, err)
+			counts.errors++
+			continue
+		}
+
+		if state != nil {
+			if err := state.MarkCalEventMigrated(uid); err != nil {
+				log.Printf("Warning: failed to mark event %s as migrated: %v", uid, err)
+			}
+		}
+
+		counts.migrated++
+		if onProgress != nil {
+			onProgress(i+1, total)
+		}
+
+		if state != nil && (i+1)%100 == 0 {
+			if err := state.Save(); err != nil {
+				log.Printf("Warning: failed to save state: %v", err)
+			}
+		}
+	}
+
+	if state != nil {
+		if err := state.Save(); err != nil {
+			log.Printf("Warning: failed to save state: %v", err)
+		}
+	}
+
+	return counts
 }
 
 // SyncAll discovers and syncs all calendars.

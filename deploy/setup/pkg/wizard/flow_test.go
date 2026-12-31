@@ -10,23 +10,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/darkpipe/darkpipe/deploy/setup/pkg/imapsync"
-	"github.com/darkpipe/darkpipe/deploy/setup/pkg/mailmigrate"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationdest"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationsource"
+	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationsync"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/providers"
-	"github.com/emersion/go-imap/v2/imapclient"
 )
 
 type stubSourceModule struct {
-	authErr     error
-	openErr     error
-	metaErr     error
-	authCalled  bool
-	openCalled  bool
-	metaCalled  bool
-	adapters    *migrationsource.SourceAdapters
-	metadata    *migrationsource.SourceMetadata
+	authErr    error
+	openErr    error
+	metaErr    error
+	authCalled bool
+	openCalled bool
+	metaCalled bool
+	adapters   *migrationsource.SourceAdapters
+	metadata   *migrationsource.SourceMetadata
 }
 
 func (s *stubSourceModule) Authenticate(_ context.Context, _ providers.Provider) error {
@@ -96,44 +94,48 @@ func (s *stubDestModule) Capabilities(_ migrationdest.Config) map[migrationdest.
 	return map[migrationdest.Capability]bool{migrationdest.CapabilityIMAP: true}
 }
 
-type stubIMAPSync struct {
+type stubProgressReporter struct{}
+
+func (stubProgressReporter) Start() error                  { return nil }
+func (stubProgressReporter) SetOverall(int)                {}
+func (stubProgressReporter) StartFolder(string, int)       {}
+func (stubProgressReporter) UpdateFolder(string, int, int) {}
+func (stubProgressReporter) CompleteFolder(string)         {}
+func (stubProgressReporter) Stop()                         {}
+
+type stubMigrationSync struct {
 	previewCalled bool
 	executeCalled bool
-	batchSize     int
-	previewResult *imapsync.Preview
-	executeResult *imapsync.ExecuteResult
+	lastCfg       migrationsync.Config
+	previewResult *migrationsync.PreviewResult
+	executeResult *migrationsync.ExecuteResult
 }
 
-func (s *stubIMAPSync) Preview(_ context.Context) (*imapsync.Preview, error) {
+func (s *stubMigrationSync) Preview(_ context.Context) (*migrationsync.PreviewResult, error) {
 	s.previewCalled = true
 	if s.previewResult != nil {
 		return s.previewResult, nil
 	}
-	return &imapsync.Preview{
-		Folders:       []imapsync.FolderPreview{{Name: "INBOX", Messages: 3, MappedTo: "INBOX"}},
-		TotalMessages: 3,
+	return &migrationsync.PreviewResult{
+		Folders:        []migrationsync.FolderPreview{{Name: "INBOX", Messages: 3, MappedTo: "INBOX"}},
+		TotalFolders:   1,
+		TotalMessages:  3,
+		TotalCalEvents: 2,
+		TotalContacts:  4,
 	}, nil
 }
 
-func (s *stubIMAPSync) Execute(_ context.Context) (*imapsync.ExecuteResult, error) {
+func (s *stubMigrationSync) Execute(_ context.Context) (*migrationsync.ExecuteResult, error) {
 	s.executeCalled = true
 	if s.executeResult != nil {
 		return s.executeResult, nil
 	}
-	return &imapsync.ExecuteResult{TotalMigrated: 3}, nil
+	return &migrationsync.ExecuteResult{
+		MessagesMigrated:  3,
+		CalEventsMigrated: 2,
+		ContactsCreated:   4,
+	}, nil
 }
-
-func (s *stubIMAPSync) ListFolders(_ context.Context) ([]imapsync.FolderPreview, error) {
-	return nil, nil
-}
-
-func (s *stubIMAPSync) SyncFolder(_ context.Context, _ string) (*imapsync.FolderResult, error) {
-	return &imapsync.FolderResult{}, nil
-}
-
-func (s *stubIMAPSync) SetBatchSize(size int) { s.batchSize = size }
-
-func (s *stubIMAPSync) SetProgressCallbacks(_ func(string, int, int), _ func(string, int), _ func(string)) {}
 
 type stubFlowUI struct {
 	inputs     []string
@@ -143,14 +145,14 @@ type stubFlowUI struct {
 	successes  []string
 }
 
-func (u *stubFlowUI) Header(_ string)      {}
-func (u *stubFlowUI) Section(_ string)     {}
-func (u *stubFlowUI) Info(_ string)        {}
-func (u *stubFlowUI) Box(_, _ string)      {}
-func (u *stubFlowUI) Table(_ [][]string)   {}
-func (u *stubFlowUI) Line(_ string)        {}
-func (u *stubFlowUI) Warning(msg string)   { u.warnings = append(u.warnings, msg) }
-func (u *stubFlowUI) Success(msg string)   { u.successes = append(u.successes, msg) }
+func (u *stubFlowUI) Header(_ string)    {}
+func (u *stubFlowUI) Section(_ string)   {}
+func (u *stubFlowUI) Info(_ string)      {}
+func (u *stubFlowUI) Box(_, _ string)    {}
+func (u *stubFlowUI) Table(_ [][]string) {}
+func (u *stubFlowUI) Line(_ string)      {}
+func (u *stubFlowUI) Warning(msg string) { u.warnings = append(u.warnings, msg) }
+func (u *stubFlowUI) Success(msg string) { u.successes = append(u.successes, msg) }
 func (u *stubFlowUI) AskInput(_ string, _ bool) (string, error) {
 	if u.inputIdx >= len(u.inputs) {
 		return "", errors.New("unexpected input prompt")
@@ -174,19 +176,39 @@ func newTestConfig(t *testing.T, apply bool) *MigrationConfig {
 func TestFlow_DryRun(t *testing.T) {
 	src := &stubSourceModule{}
 	dest := &stubDestModule{}
-	syncStub := &stubIMAPSync{}
+	syncStub := &stubMigrationSync{
+		previewResult: &migrationsync.PreviewResult{
+			Folders:        []migrationsync.FolderPreview{{Name: "INBOX", Messages: 3, MappedTo: "INBOX"}},
+			TotalFolders:   1,
+			TotalMessages:  3,
+			Calendars:      []migrationsync.CalendarPreview{{Name: "Personal", EventCount: 2}},
+			AddressBooks:   []migrationsync.AddressBookPreview{{Name: "Contacts", ContactCount: 4}},
+			VCFContacts:    1,
+			ICSEvents:      1,
+			TotalCalEvents: 3,
+			TotalContacts:  5,
+		},
+	}
 	ui := &stubFlowUI{inputs: []string{"dest@darkpipe.test", "secret"}}
+	progressCalled := false
 
 	flow := NewFlow(FlowDeps{
 		Source: src,
 		Dest:   dest,
-		NewIMAPSync: func(_, _ *imapclient.Client, _ *mailmigrate.MigrationState, _ *mailmigrate.FolderMapper, _ string) imapsync.Module {
-			return syncStub
+		NewSync: func(cfg migrationsync.Config) (migrationsync.Module, error) {
+			syncStub.lastCfg = cfg
+			return syncStub, nil
+		},
+		NewProgress: func() migrationsync.ProgressReporter {
+			progressCalled = true
+			return stubProgressReporter{}
 		},
 		UI: ui,
 	})
 
 	cfg := newTestConfig(t, false)
+	cfg.VCFFile = "contacts.vcf"
+	cfg.ICSFile = "events.ics"
 	if err := flow.Run(context.Background(), cfg); err != nil {
 		t.Fatalf("Flow.Run error: %v", err)
 	}
@@ -203,22 +225,90 @@ func TestFlow_DryRun(t *testing.T) {
 	if !syncStub.previewCalled || syncStub.executeCalled {
 		t.Fatalf("expected preview=true execute=false, got preview=%v execute=%v", syncStub.previewCalled, syncStub.executeCalled)
 	}
-	if syncStub.batchSize != 25 {
-		t.Fatalf("expected batch size 25, got %d", syncStub.batchSize)
+	if syncStub.lastCfg.BatchSize != 25 {
+		t.Fatalf("expected batch size 25, got %d", syncStub.lastCfg.BatchSize)
+	}
+	if !progressCalled {
+		t.Fatalf("expected injected NewProgress to be called")
+	}
+	if syncStub.lastCfg.VCFFile != "contacts.vcf" || syncStub.lastCfg.ICSFile != "events.ics" {
+		t.Fatalf("expected VCF/ICS paths forwarded, got vcf=%q ics=%q", syncStub.lastCfg.VCFFile, syncStub.lastCfg.ICSFile)
+	}
+}
+
+func TestFlow_LabelsAsKeywordsWiring(t *testing.T) {
+	tests := []struct {
+		name            string
+		provider        providers.Provider
+		labelsAsFolders bool
+		wantKeywords    bool
+	}{
+		{
+			name:            "gmail default enables LabelsAsKeywords",
+			provider:        &providers.GmailProvider{Email: "user@gmail.com"},
+			labelsAsFolders: false,
+			wantKeywords:    true,
+		},
+		{
+			name:            "gmail with --labels-as-folders disables LabelsAsKeywords",
+			provider:        &providers.GmailProvider{Email: "user@gmail.com"},
+			labelsAsFolders: true,
+			wantKeywords:    false,
+		},
+		{
+			name:            "generic provider disables LabelsAsKeywords",
+			provider:        &providers.GenericProvider{IMAPHost: "imap.example.com", Username: "src@example.com", UseTLS: true},
+			labelsAsFolders: false,
+			wantKeywords:    false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			syncStub := &stubMigrationSync{}
+			flow := NewFlow(FlowDeps{
+				Source: &stubSourceModule{},
+				Dest:   &stubDestModule{},
+				NewSync: func(cfg migrationsync.Config) (migrationsync.Module, error) {
+					syncStub.lastCfg = cfg
+					return syncStub, nil
+				},
+				NewProgress: func() migrationsync.ProgressReporter { return stubProgressReporter{} },
+				UI:          &stubFlowUI{},
+			})
+
+			cfg := newTestConfig(t, false)
+			cfg.Provider = tt.provider
+			cfg.LabelsAsFolders = tt.labelsAsFolders
+			cfg.DestUser = "dest@darkpipe.test"
+			cfg.DestPass = "secret"
+
+			if err := flow.Run(context.Background(), cfg); err != nil {
+				t.Fatalf("Flow.Run error: %v", err)
+			}
+			if syncStub.lastCfg.LabelsAsKeywords != tt.wantKeywords {
+				t.Fatalf("LabelsAsKeywords = %v, want %v", syncStub.lastCfg.LabelsAsKeywords, tt.wantKeywords)
+			}
+			if syncStub.lastCfg.LabelsAsFolders != tt.labelsAsFolders {
+				t.Fatalf("LabelsAsFolders = %v, want %v", syncStub.lastCfg.LabelsAsFolders, tt.labelsAsFolders)
+			}
+		})
 	}
 }
 
 func TestFlow_ApplyConfirmedAndCancelled(t *testing.T) {
 	t.Run("confirmed", func(t *testing.T) {
-		syncStub := &stubIMAPSync{}
+		syncStub := &stubMigrationSync{}
 		ui := &stubFlowUI{confirmVal: true}
 		flow := NewFlow(FlowDeps{
 			Source: &stubSourceModule{},
 			Dest:   &stubDestModule{},
-			NewIMAPSync: func(_, _ *imapclient.Client, _ *mailmigrate.MigrationState, _ *mailmigrate.FolderMapper, _ string) imapsync.Module {
-				return syncStub
+			NewSync: func(cfg migrationsync.Config) (migrationsync.Module, error) {
+				syncStub.lastCfg = cfg
+				return syncStub, nil
 			},
-			UI: ui,
+			NewProgress: func() migrationsync.ProgressReporter { return stubProgressReporter{} },
+			UI:          ui,
 		})
 		cfg := newTestConfig(t, true)
 		cfg.DestUser = "dest@darkpipe.test"
@@ -236,15 +326,17 @@ func TestFlow_ApplyConfirmedAndCancelled(t *testing.T) {
 	})
 
 	t.Run("cancelled", func(t *testing.T) {
-		syncStub := &stubIMAPSync{}
+		syncStub := &stubMigrationSync{}
 		ui := &stubFlowUI{confirmVal: false}
 		flow := NewFlow(FlowDeps{
 			Source: &stubSourceModule{},
 			Dest:   &stubDestModule{},
-			NewIMAPSync: func(_, _ *imapclient.Client, _ *mailmigrate.MigrationState, _ *mailmigrate.FolderMapper, _ string) imapsync.Module {
-				return syncStub
+			NewSync: func(cfg migrationsync.Config) (migrationsync.Module, error) {
+				syncStub.lastCfg = cfg
+				return syncStub, nil
 			},
-			UI: ui,
+			NewProgress: func() migrationsync.ProgressReporter { return stubProgressReporter{} },
+			UI:          ui,
 		})
 		cfg := newTestConfig(t, true)
 		cfg.DestUser = "dest@darkpipe.test"
@@ -276,14 +368,16 @@ func TestFlow_ErrorPropagation(t *testing.T) {
 
 	t.Run("dest connect failure", func(t *testing.T) {
 		dest := &stubDestModule{connectErr: errors.New("dial refused")}
-		syncStub := &stubIMAPSync{}
+		syncStub := &stubMigrationSync{}
 		flow := NewFlow(FlowDeps{
 			Source: &stubSourceModule{},
 			Dest:   dest,
-			NewIMAPSync: func(_, _ *imapclient.Client, _ *mailmigrate.MigrationState, _ *mailmigrate.FolderMapper, _ string) imapsync.Module {
-				return syncStub
+			NewSync: func(cfg migrationsync.Config) (migrationsync.Module, error) {
+				syncStub.lastCfg = cfg
+				return syncStub, nil
 			},
-			UI: &stubFlowUI{},
+			NewProgress: func() migrationsync.ProgressReporter { return stubProgressReporter{} },
+			UI:          &stubFlowUI{},
 		})
 		cfg := newTestConfig(t, false)
 		cfg.DestUser = "dest@darkpipe.test"

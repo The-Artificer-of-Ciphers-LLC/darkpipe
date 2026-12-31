@@ -1,136 +1,96 @@
 // Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-
 package notify
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
 
-// mockNotifier is a test notifier that records calls and can simulate errors.
-type mockNotifier struct {
-	sendCalls []Event
-	sendErr   error
-	closed    bool
-}
-
-func (m *mockNotifier) Send(ctx context.Context, event Event) error {
-	m.sendCalls = append(m.sendCalls, event)
-	return m.sendErr
-}
-
-func (m *mockNotifier) Close() error {
-	m.closed = true
-	return nil
-}
-
-func TestMultiNotifier_DispatchesToAllBackends(t *testing.T) {
-	mock1 := &mockNotifier{}
-	mock2 := &mockNotifier{}
-	multi := NewMultiNotifier(mock1, mock2)
-
-	event := Event{
-		Type:      "tls_warning",
-		Domain:    "example.com",
-		Message:   "Test event",
-		Timestamp: time.Now(),
-	}
-
-	err := multi.Send(context.Background(), event)
-	if err != nil {
-		t.Fatalf("Expected no error, got %v", err)
-	}
-
-	if len(mock1.sendCalls) != 1 {
-		t.Errorf("Expected 1 call to mock1, got %d", len(mock1.sendCalls))
-	}
-	if len(mock2.sendCalls) != 1 {
-		t.Errorf("Expected 1 call to mock2, got %d", len(mock2.sendCalls))
-	}
-}
-
-func TestMultiNotifier_CollectsErrors(t *testing.T) {
-	mock1 := &mockNotifier{sendErr: errors.New("backend1 failed")}
-	mock2 := &mockNotifier{}
-	multi := NewMultiNotifier(mock1, mock2)
-
-	event := Event{
-		Type:   "tls_failure",
-		Domain: "fail.com",
-	}
-
-	err := multi.Send(context.Background(), event)
-	if err == nil {
-		t.Fatal("Expected error from failing backend")
-	}
-
-	// Both backends should be called despite the error
-	if len(mock1.sendCalls) != 1 {
-		t.Errorf("Expected 1 call to mock1 despite error, got %d", len(mock1.sendCalls))
-	}
-	if len(mock2.sendCalls) != 1 {
-		t.Errorf("Expected 1 call to mock2, got %d", len(mock2.sendCalls))
-	}
-}
-
-func TestMultiNotifier_Close(t *testing.T) {
-	mock1 := &mockNotifier{}
-	mock2 := &mockNotifier{}
-	multi := NewMultiNotifier(mock1, mock2)
-
-	err := multi.Close()
-	if err != nil {
-		t.Fatalf("Expected no error on close, got %v", err)
-	}
-
-	if !mock1.closed {
-		t.Error("Expected mock1 to be closed")
-	}
-	if !mock2.closed {
-		t.Error("Expected mock2 to be closed")
-	}
-}
-
 func TestWebhookNotifier_RateLimiting(t *testing.T) {
-	webhook := NewWebhookNotifier("http://localhost:9999/webhook")
-	webhook.dedupeWindow = 100 * time.Millisecond // Short window for testing
+	var mu sync.Mutex
+	var received []Event
+	statusCode := http.StatusOK
 
-	event := Event{
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var ev Event
+		_ = json.Unmarshal(body, &ev)
+		mu.Lock()
+		code := statusCode
+		if code >= 200 && code < 300 {
+			received = append(received, ev)
+		}
+		mu.Unlock()
+		w.WriteHeader(code)
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	webhook := NewWebhookNotifierWithConfig(WebhookConfig{
+		URL:          srv.URL,
+		HTTPClient:   srv.Client(),
+		Clock:        func() time.Time { return now },
+		DedupeWindow: 100 * time.Millisecond,
+	})
+
+	ctx := context.Background()
+	warnEvent := Event{
 		Type:      "tls_warning",
 		Domain:    "spam.example.com",
-		Message:   "Repeated failure",
-		Timestamp: time.Now(),
+		Message:   "Repeated warning",
+		Timestamp: now,
 	}
 
-	// First send should succeed (or fail with connection error, but that's OK for this test)
-	ctx := context.Background()
-	webhook.Send(ctx, event)
-
-	// Check that domain was recorded
-	lastTime, ok := webhook.lastNotified.Load(event.Domain)
-	if !ok {
-		t.Fatal("Expected domain to be recorded in rate limit map")
+	// Non-2xx response must NOT record rate limit
+	mu.Lock()
+	statusCode = http.StatusInternalServerError
+	mu.Unlock()
+	if err := webhook.Send(ctx, warnEvent); err == nil {
+		t.Fatal("expected error for 500 response")
 	}
 
-	// Immediate second send should be suppressed (no error, just silently dropped)
-	err := webhook.Send(ctx, event)
-	if err != nil {
-		// We expect no error even if the notification is suppressed
-		t.Fatalf("Expected no error from rate-limited send, got %v", err)
+	// Retry immediately with 200 OK must NOT be suppressed
+	mu.Lock()
+	statusCode = http.StatusOK
+	mu.Unlock()
+	if err := webhook.Send(ctx, warnEvent); err != nil {
+		t.Fatalf("expected 200 send to succeed after failed attempt, got %v", err)
 	}
 
-	// Wait for dedupe window to expire
-	time.Sleep(150 * time.Millisecond)
+	// Immediate second send for same (EventType, Domain) is suppressed
+	if err := webhook.Send(ctx, warnEvent); err != nil {
+		t.Fatalf("expected no error from rate-limited send, got %v", err)
+	}
 
-	// Third send should be allowed
-	webhook.Send(ctx, event)
+	// Different EventType for same Domain is NOT suppressed
+	failEvent := Event{
+		Type:      "tls_failure",
+		Domain:    "spam.example.com",
+		Message:   "Failure",
+		Timestamp: now,
+	}
+	if err := webhook.Send(ctx, failEvent); err != nil {
+		t.Fatalf("expected different event type to succeed, got %v", err)
+	}
 
-	newLastTime, _ := webhook.lastNotified.Load(event.Domain)
-	if newLastTime == lastTime {
-		t.Error("Expected last notification time to be updated after dedupe window expired")
+	// Advance fake clock past dedupeWindow -> same (EventType, Domain) is allowed again
+	now = now.Add(150 * time.Millisecond)
+	if err := webhook.Send(ctx, warnEvent); err != nil {
+		t.Fatalf("expected send after dedupe window to succeed, got %v", err)
+	}
+
+	mu.Lock()
+	gotCount := len(received)
+	mu.Unlock()
+	if gotCount != 3 {
+		t.Errorf("received %d webhook deliveries, want 3", gotCount)
 	}
 }

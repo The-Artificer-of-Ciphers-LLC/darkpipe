@@ -198,26 +198,3 @@ func (r *DetectionResolver) Resolve(ctx context.Context, domain string) (ZoneCli
 
 	return factory(ctx, domain, r.Config)
 }
-
-// ProviderFactory is a legacy function that creates a DNS provider.
-type ProviderFactory func(ctx context.Context) (DNSProvider, error)
-
-// Global legacy provider registry
-var providerRegistry = make(map[string]ProviderFactory)
-
-// RegisterProvider registers a legacy provider factory for a given provider name.
-func RegisterProvider(name string, factory ProviderFactory) {
-	providerRegistry[name] = factory
-}
-
-// NewProviderFromDetection creates a DNS provider based on auto-detection.
-func NewProviderFromDetection(ctx context.Context, domain string, cfg *config.DNSConfig) (DNSProvider, error) {
-	zc, err := NewDetectionResolver(DefaultRegistry(), nil, cfg).Resolve(ctx, domain)
-	if err != nil {
-		return nil, err
-	}
-	if p, ok := zc.(DNSProvider); ok {
-		return p, nil
-	}
-	return nil, fmt.Errorf("resolved ZoneClient for %s does not implement legacy DNSProvider", domain)
-}

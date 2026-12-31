@@ -5,10 +5,13 @@
 package smtp
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/config"
+	"github.com/darkpipe/darkpipe/cloud-relay/relay/forward"
 )
 
 func TestNewBackend(t *testing.T) {
@@ -127,4 +130,44 @@ func TestNewServer_WithDifferentConfig(t *testing.T) {
 	if server.WriteTimeout != 60*time.Second {
 		t.Errorf("server.WriteTimeout = %v, want %v", server.WriteTimeout, 60*time.Second)
 	}
+}
+
+func TestNewBackend_ThreadsShutdownContextIntoSessionData(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var gotCtx context.Context
+	fwd := &ctxCapturingForwarder{onForward: func(c context.Context) {
+		gotCtx = c
+	}}
+
+	backend := NewBackend(fwd, false, ctx)
+	sess, err := backend.NewSession(nil)
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	cancel()
+	if err := sess.Data(strings.NewReader("Subject: Test\r\n\r\nBody")); err != nil {
+		t.Fatalf("Data: %v", err)
+	}
+
+	if gotCtx == nil || gotCtx.Err() == nil {
+		t.Fatal("expected cancelled daemon context to propagate into Session.Data Forward call")
+	}
+}
+
+type ctxCapturingForwarder struct {
+	onForward func(context.Context)
+}
+
+func (f *ctxCapturingForwarder) Forward(ctx context.Context, msg forward.Message) error {
+	if f.onForward != nil {
+		f.onForward(ctx)
+	}
+	return nil
+}
+
+func (f *ctxCapturingForwarder) Close() error {
+	return nil
 }

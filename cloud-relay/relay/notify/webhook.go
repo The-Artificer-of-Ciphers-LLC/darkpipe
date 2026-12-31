@@ -15,39 +15,70 @@ import (
 	"time"
 )
 
+type rateLimitKey struct {
+	eventType string
+	domain    string
+}
+
 // WebhookNotifier sends notification events to a webhook endpoint via HTTP POST.
 type WebhookNotifier struct {
-	url        string
-	httpClient *http.Client
-	// Rate limiting: track last notification time per domain
-	lastNotified sync.Map // domain -> time.Time
+	url          string
+	httpClient   *http.Client
+	clock        func() time.Time
+	mu           sync.Mutex
+	lastNotified map[rateLimitKey]time.Time
 	dedupeWindow time.Duration
+}
+
+// WebhookConfig holds optional dependencies for WebhookNotifier.
+type WebhookConfig struct {
+	URL          string
+	HTTPClient   *http.Client
+	Clock        func() time.Time
+	DedupeWindow time.Duration
 }
 
 // NewWebhookNotifier creates a new webhook notifier with the specified URL.
 func NewWebhookNotifier(url string) *WebhookNotifier {
+	return NewWebhookNotifierWithConfig(WebhookConfig{URL: url})
+}
+
+// NewWebhookNotifierWithConfig creates a webhook notifier with injected HTTP client, clock, and dedupe window.
+func NewWebhookNotifierWithConfig(cfg WebhookConfig) *WebhookNotifier {
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	clock := cfg.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	window := cfg.DedupeWindow
+	if window <= 0 {
+		window = 1 * time.Hour
+	}
 	return &WebhookNotifier{
-		url: url,
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-		},
-		dedupeWindow: 1 * time.Hour, // Deduplicate notifications for same domain within 1 hour
+		url:          cfg.URL,
+		httpClient:   client,
+		clock:        clock,
+		lastNotified: make(map[rateLimitKey]time.Time),
+		dedupeWindow: window,
 	}
 }
 
 // Send sends the event as JSON to the webhook URL.
-// Rate limits notifications to prevent spam from domains that consistently fail TLS.
+// Rate limits notifications per (EventType, Domain) after a 2xx HTTP response succeeds.
 func (w *WebhookNotifier) Send(ctx context.Context, event Event) error {
-	// Check rate limiting: deduplicate notifications for same domain within dedupeWindow
-	if lastTime, ok := w.lastNotified.Load(event.Domain); ok {
-		if time.Since(lastTime.(time.Time)) < w.dedupeWindow {
-			// Notification suppressed due to rate limiting
-			return nil
-		}
-	}
+	key := rateLimitKey{eventType: event.Type, domain: event.Domain}
 
-	// Update last notification time for this domain
-	w.lastNotified.Store(event.Domain, time.Now())
+	w.mu.Lock()
+	lastTime, ok := w.lastNotified[key]
+	now := w.clock()
+	w.mu.Unlock()
+	if ok && now.Sub(lastTime) < w.dedupeWindow {
+		// Notification suppressed due to rate limiting
+		return nil
+	}
 
 	// Marshal event to JSON
 	payload, err := json.Marshal(event)
@@ -67,7 +98,6 @@ func (w *WebhookNotifier) Send(ctx context.Context, event Event) error {
 	// Send request (best-effort, do not block mail flow on failure)
 	resp, err := w.httpClient.Do(req)
 	if err != nil {
-		// Log failure but do not propagate error (notifications are best-effort)
 		return fmt.Errorf("webhook request failed: %w", err)
 	}
 	defer resp.Body.Close()
@@ -75,6 +105,11 @@ func (w *WebhookNotifier) Send(ctx context.Context, event Event) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("webhook returned status %d", resp.StatusCode)
 	}
+
+	// Record last notification time only after a 2xx HTTP response succeeds
+	w.mu.Lock()
+	w.lastNotified[key] = w.clock()
+	w.mu.Unlock()
 
 	return nil
 }

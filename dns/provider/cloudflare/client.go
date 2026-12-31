@@ -18,11 +18,8 @@ import (
 	"github.com/darkpipe/darkpipe/dns/provider"
 )
 
-// Compile-time interface checks
-var (
-	_ provider.DNSProvider = (*Client)(nil)
-	_ provider.ZoneClient  = (*Client)(nil)
-)
+// Compile-time interface check
+var _ provider.ZoneClient = (*Client)(nil)
 
 // Register the Cloudflare provider on package import
 func init() {
@@ -38,7 +35,7 @@ func init() {
 	})
 }
 
-// Client implements ZoneClient and DNSProvider for Cloudflare.
+// Client implements ZoneClient for Cloudflare.
 type Client struct {
 	client *cloudflare.Client
 	domain string
@@ -65,11 +62,18 @@ func NewZoneClient(ctx context.Context, apiToken, domain string) (*Client, error
 	if err != nil {
 		return nil, err
 	}
+	return newZoneClientWithClient(ctx, c.client, domain)
+}
+
+func newZoneClientWithClient(ctx context.Context, client *cloudflare.Client, domain string) (*Client, error) {
+	c := &Client{
+		client: client,
+		domain: domain,
+	}
 	zoneID, err := c.GetZoneID(ctx, domain)
 	if err != nil {
 		return nil, err
 	}
-	c.domain = domain
 	c.zoneID = zoneID
 	return c, nil
 }
@@ -101,11 +105,11 @@ func (c *Client) Capabilities() provider.Capabilities {
 	}
 }
 
-func (c *Client) resolveZoneID(ctx context.Context, name string) (string, error) {
-	if c.zoneID != "" {
-		return c.zoneID, nil
+func (c *Client) requireZoneID() (string, error) {
+	if c.zoneID == "" {
+		return "", fmt.Errorf("cloudflare client is not bound to a zone; use NewZoneClient")
 	}
-	return c.GetZoneID(ctx, extractDomain(name))
+	return c.zoneID, nil
 }
 
 // GetZoneID retrieves the zone ID for a given domain.
@@ -126,58 +130,63 @@ func (c *Client) GetZoneID(ctx context.Context, domain string) (string, error) {
 	return zoneList.Result[0].ID, nil
 }
 
-// CreateRecord creates a new DNS record in the bound zone.
-func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
-	zoneID, err := c.resolveZoneID(ctx, rec.Name)
-	if err != nil {
-		return err
-	}
+type recordBodyParam interface {
+	dns.RecordNewParamsBodyUnion
+	dns.RecordUpdateParamsBodyUnion
+}
 
-	// Build DNS record params based on type
-	var body dns.RecordNewParamsBodyUnion
-
+func buildRecordBody(rec provider.Record) (recordBodyParam, error) {
 	switch rec.Type {
 	case "TXT":
-		body = dns.TXTRecordParam{
+		return dns.TXTRecordParam{
 			Name:    cloudflare.F(rec.Name),
 			TTL:     cloudflare.F(dns.TTL(rec.TTL)),
 			Type:    cloudflare.F(dns.TXTRecordTypeTXT),
 			Content: cloudflare.F(rec.Content),
-		}
+		}, nil
 	case "MX":
 		priority := float64(10)
 		if rec.Priority != nil {
 			priority = float64(*rec.Priority)
 		}
-		body = dns.MXRecordParam{
+		return dns.MXRecordParam{
 			Name:     cloudflare.F(rec.Name),
 			TTL:      cloudflare.F(dns.TTL(rec.TTL)),
 			Type:     cloudflare.F(dns.MXRecordTypeMX),
 			Content:  cloudflare.F(rec.Content),
 			Priority: cloudflare.F(priority),
-		}
+		}, nil
 	case "A":
-		body = dns.ARecordParam{
+		return dns.ARecordParam{
 			Name:    cloudflare.F(rec.Name),
 			TTL:     cloudflare.F(dns.TTL(rec.TTL)),
 			Type:    cloudflare.F(dns.ARecordTypeA),
 			Content: cloudflare.F(rec.Content),
-		}
+		}, nil
 	case "CNAME":
-		body = dns.CNAMERecordParam{
+		return dns.CNAMERecordParam{
 			Name:    cloudflare.F(rec.Name),
 			TTL:     cloudflare.F(dns.TTL(rec.TTL)),
 			Type:    cloudflare.F(dns.CNAMERecordTypeCNAME),
 			Content: cloudflare.F(rec.Content),
-		}
+		}, nil
 	case "SRV":
-		srv, err := srvParam(rec)
-		if err != nil {
-			return err
-		}
-		body = srv
+		return srvParam(rec)
 	default:
-		return fmt.Errorf("unsupported record type: %s", rec.Type)
+		return nil, fmt.Errorf("unsupported record type: %s", rec.Type)
+	}
+}
+
+// CreateRecord creates a new DNS record in the bound zone.
+func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
+	zoneID, err := c.requireZoneID()
+	if err != nil {
+		return err
+	}
+
+	body, err := buildRecordBody(rec)
+	if err != nil {
+		return err
 	}
 
 	params := dns.RecordNewParams{
@@ -195,56 +204,14 @@ func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
 
 // UpdateRecord updates an existing DNS record.
 func (c *Client) UpdateRecord(ctx context.Context, recordID string, rec provider.Record) error {
-	zoneID, err := c.resolveZoneID(ctx, rec.Name)
+	zoneID, err := c.requireZoneID()
 	if err != nil {
 		return err
 	}
 
-	// Build update params based on type
-	var body dns.RecordUpdateParamsBodyUnion
-
-	switch rec.Type {
-	case "TXT":
-		body = dns.TXTRecordParam{
-			Name:    cloudflare.F(rec.Name),
-			TTL:     cloudflare.F(dns.TTL(rec.TTL)),
-			Type:    cloudflare.F(dns.TXTRecordTypeTXT),
-			Content: cloudflare.F(rec.Content),
-		}
-	case "MX":
-		priority := float64(10)
-		if rec.Priority != nil {
-			priority = float64(*rec.Priority)
-		}
-		body = dns.MXRecordParam{
-			Name:     cloudflare.F(rec.Name),
-			TTL:      cloudflare.F(dns.TTL(rec.TTL)),
-			Type:     cloudflare.F(dns.MXRecordTypeMX),
-			Content:  cloudflare.F(rec.Content),
-			Priority: cloudflare.F(priority),
-		}
-	case "A":
-		body = dns.ARecordParam{
-			Name:    cloudflare.F(rec.Name),
-			TTL:     cloudflare.F(dns.TTL(rec.TTL)),
-			Type:    cloudflare.F(dns.ARecordTypeA),
-			Content: cloudflare.F(rec.Content),
-		}
-	case "CNAME":
-		body = dns.CNAMERecordParam{
-			Name:    cloudflare.F(rec.Name),
-			TTL:     cloudflare.F(dns.TTL(rec.TTL)),
-			Type:    cloudflare.F(dns.CNAMERecordTypeCNAME),
-			Content: cloudflare.F(rec.Content),
-		}
-	case "SRV":
-		srv, err := srvParam(rec)
-		if err != nil {
-			return err
-		}
-		body = srv
-	default:
-		return fmt.Errorf("unsupported record type: %s", rec.Type)
+	body, err := buildRecordBody(rec)
+	if err != nil {
+		return err
 	}
 
 	params := dns.RecordUpdateParams{
@@ -262,7 +229,7 @@ func (c *Client) UpdateRecord(ctx context.Context, recordID string, rec provider
 
 // ListRecords lists DNS records matching the filter.
 func (c *Client) ListRecords(ctx context.Context, filter provider.RecordFilter) ([]provider.Record, error) {
-	zoneID, err := c.resolveZoneID(ctx, filter.Name)
+	zoneID, err := c.requireZoneID()
 	if err != nil {
 		return nil, err
 	}
@@ -323,27 +290,6 @@ func (c *Client) DeleteRecord(ctx context.Context, recordID string) error {
 // Name returns the provider name.
 func (c *Client) Name() string {
 	return "cloudflare"
-}
-
-// extractDomain extracts the base domain from a record name.
-// For "@" or "example.com", returns "example.com".
-// For "www.example.com", returns "example.com".
-func extractDomain(name string) string {
-	// If name is "@", we need the domain from context (will need to be passed separately)
-	// For now, return as-is
-	if name == "@" || !strings.Contains(name, ".") {
-		// This is a limitation - we need domain context
-		// Caller should pass full domain, not "@"
-		return name
-	}
-
-	// Split by dots and take last two parts (domain.tld)
-	parts := strings.Split(name, ".")
-	if len(parts) >= 2 {
-		return strings.Join(parts[len(parts)-2:], ".")
-	}
-
-	return name
 }
 
 // srvParam builds a Cloudflare SRV record from content in the form

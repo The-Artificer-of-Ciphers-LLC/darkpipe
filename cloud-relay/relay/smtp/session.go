@@ -17,6 +17,7 @@ import (
 
 // Session implements smtp.Session from emersion/go-smtp.
 type Session struct {
+	ctx       context.Context
 	forwarder forward.Forwarder
 	from      string
 	to        []string
@@ -71,7 +72,10 @@ func (s *Session) Data(r io.Reader) error {
 	}
 
 	// Forward to home device via transport layer
-	ctx := context.Background()
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	err := s.forwarder.Forward(ctx, forward.Message{
 		From: s.from,
 		To:   append([]string(nil), s.to...),

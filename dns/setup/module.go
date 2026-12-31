@@ -294,12 +294,16 @@ func (m *DefaultModule) Apply(ctx context.Context, plan *Plan, opts ApplyOptions
 		return result, nil
 	}
 
-	adapter, err := NewProviderAdapterWithResolver(ctx, m.deps.Resolver, plan.Domain)
+	return m.applyRecords(ctx, plan.Domain, recs)
+}
+
+func (m *DefaultModule) applyRecords(ctx context.Context, domain string, recs []provider.Record) (*ApplyResult, error) {
+	adapter, err := NewProviderAdapterWithResolver(ctx, m.deps.Resolver, domain)
 	if err != nil {
 		return nil, err
 	}
 
-	result := &ApplyResult{Records: []RecordApplyResult{}}
+	result := &ApplyResult{Records: make([]RecordApplyResult, 0, len(recs))}
 	for _, rec := range recs {
 		ar := adapter.ApplyRecord(ctx, rec)
 		result.Records = append(result.Records, ar)
@@ -367,24 +371,14 @@ func (m *DefaultModule) RotateDKIM(ctx context.Context, in RotateInput) (*Rotate
 
 	var applyRes *ApplyResult
 	if in.Apply {
-		adapter, err := NewProviderAdapterWithResolver(ctx, m.deps.Resolver, in.Domain)
-		if err != nil {
-			return nil, err
-		}
-		ar := adapter.ApplyRecord(ctx, provider.Record{
+		applyRes, err = m.applyRecords(ctx, in.Domain, []provider.Record{{
 			Type:    "TXT",
 			Name:    rec.Domain,
 			Content: rec.Value,
 			TTL:     300,
-		})
-		applyRes = &ApplyResult{Records: []RecordApplyResult{ar}}
-		switch ar.Action {
-		case "create", "update":
-			applyRes.Applied++
-		case "skip":
-			applyRes.Skipped++
-		default:
-			applyRes.Failed++
+		}})
+		if err != nil {
+			return nil, err
 		}
 	}
 

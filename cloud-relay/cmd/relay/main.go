@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/config"
+	"github.com/darkpipe/darkpipe/cloud-relay/relay/daemon"
 )
 
 func main() {
@@ -31,13 +32,13 @@ func main() {
 	log.Printf("Config: listen=%s transport=%s home=%s strict_mode=%v webhook=%v",
 		cfg.ListenAddr, cfg.TransportType, cfg.HomeDeviceAddr, cfg.StrictModeEnabled, cfg.WebhookURL != "")
 
-	runtime, err := newRelayRuntime(cfg)
+	d, err := daemon.Open(context.Background(), cfg)
 	if err != nil {
-		log.Fatalf("Failed to assemble relay runtime: %v", err)
+		log.Fatalf("Failed to assemble relay daemon: %v", err)
 	}
 	defer func() {
-		if err := runtime.Close(); err != nil {
-			log.Printf("Runtime cleanup error: %v", err)
+		if err := d.Close(); err != nil {
+			log.Printf("Daemon cleanup error: %v", err)
 		}
 	}()
 
@@ -51,13 +52,13 @@ func main() {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer shutdownCancel()
 
-		if err := runtime.Shutdown(shutdownCtx); err != nil {
+		if err := d.Shutdown(shutdownCtx); err != nil {
 			log.Printf("Server shutdown error: %v", err)
 		}
 	}()
 
 	// Start server (blocks until shutdown)
-	if err := runtime.ListenAndServe(); err != nil {
+	if err := d.ListenAndServe(); err != nil {
 		log.Fatalf("Server error: %v", err)
 	}
 

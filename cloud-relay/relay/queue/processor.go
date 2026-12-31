@@ -5,7 +5,6 @@
 package queue
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log"
@@ -32,16 +31,8 @@ func (q *MessageQueue) StartProcessor(ctx context.Context, deliver DeliverFunc, 
 			log.Println("Queue processor stopped")
 			return
 		case <-ticker.C:
-			// Purge expired messages first
-			purged := q.PurgeExpired(ctx)
-			if purged > 0 {
-				log.Printf("Purged %d expired messages from queue", purged)
-			}
-
-			// Process queue if not empty
-			if q.Len() > 0 {
-				q.processQueue(ctx, deliver)
-			}
+			// Process queue (PurgeExpired runs at the start of processQueue)
+			q.processQueue(ctx, deliver)
 		}
 	}
 }
@@ -59,10 +50,13 @@ func (q *MessageQueue) processQueue(ctx context.Context, deliver DeliverFunc) {
 	}
 
 	q.mu.RLock()
-	// Get up to 10 message IDs in FIFO order
+	// Get up to 10 non-leased message IDs in FIFO order
 	batch := make([]string, 0, maxBatchSize)
-	for i := 0; i < len(q.order) && i < maxBatchSize; i++ {
-		batch = append(batch, q.order[i])
+	for i := 0; i < len(q.order) && len(batch) < maxBatchSize; i++ {
+		id := q.order[i]
+		if !q.inFlight[id] {
+			batch = append(batch, id)
+		}
 	}
 	q.mu.RUnlock()
 
@@ -87,21 +81,12 @@ func (q *MessageQueue) processQueue(ctx context.Context, deliver DeliverFunc) {
 	}
 }
 
-// processSingle decrypts and delivers a single queued message.
+// processSingle leases, decrypts, and delivers a single queued message.
+// On success it acks (removes from queue and cleans up overflow); on failure
+// it nacks (releases the lease while preserving EnqueuedAt, FIFO order, and ciphertext).
 func (q *MessageQueue) processSingle(ctx context.Context, deliver DeliverFunc, id string) error {
-	// Check if message is in overflow (need to delete from S3 after delivery)
-	q.mu.RLock()
-	msg, exists := q.messages[id]
-	var inOverflow bool
-	var overflowKey string
-	if exists {
-		inOverflow = msg.InOverflow
-		overflowKey = msg.OverflowKey
-	}
-	q.mu.RUnlock()
-
-	// Dequeue and decrypt
-	msg, plaintext, err := q.Dequeue(ctx, id)
+	// Lease and decrypt without removing from queue
+	msg, plaintext, err := q.lease(ctx, id)
 	if err != nil {
 		if errors.Is(err, ErrCorruptedMessage) {
 			log.Printf("WARNING: Quarantined corrupted queued message %s: %v", id, err)
@@ -109,15 +94,10 @@ func (q *MessageQueue) processSingle(ctx context.Context, deliver DeliverFunc, i
 		}
 		if errors.Is(err, ErrOverflowNotFound) {
 			log.Printf("WARNING: Missing overflow object for queued message %s (skipping): %v", id, err)
-			if q.snapshotPath != "" {
-				if snapErr := q.Snapshot(); snapErr != nil {
-					log.Printf("WARNING: Failed to update queue snapshot: %v", snapErr)
-				}
-			}
 			return nil
 		}
 		if errors.Is(err, ErrNotFound) {
-			// Message not found (might have been dequeued by another process)
+			// Message not found or already leased
 			return nil
 		}
 		// Transient error (e.g. overflow download failure) - stop batch
@@ -138,31 +118,13 @@ func (q *MessageQueue) processSingle(ctx context.Context, deliver DeliverFunc, i
 	}
 
 	if err := backoff.Retry(retryFunc, backoff.WithContext(expBackoff, deliveryCtx)); err != nil {
-		// Delivery failed - re-enqueue the message
-		log.Printf("Failed to deliver queued message %s, re-enqueuing: %v", id, err)
-		if enqErr := q.Enqueue(ctx, msg.From, msg.To, bytes.NewReader(plaintext)); enqErr != nil {
-			log.Printf("ERROR: Failed to re-enqueue message %s: %v", id, enqErr)
-		}
+		// Delivery failed - release lease, preserving original EnqueuedAt, FIFO order, and S3 key
+		log.Printf("Failed to deliver queued message %s, releasing lease: %v", id, err)
+		q.nack(id)
 		return err
 	}
 
-	// Delivery succeeded - clean up overflow storage if needed
-	if inOverflow && overflowKey != "" {
-		q.mu.RLock()
-		overflow := q.overflow
-		q.mu.RUnlock()
-
-		if overflow != nil {
-			if err := overflow.Delete(ctx, overflowKey); err != nil {
-				log.Printf("WARNING: Failed to delete overflow message %s from S3: %v", overflowKey, err)
-			}
-		}
-		if q.snapshotPath != "" {
-			if err := q.Snapshot(); err != nil {
-				log.Printf("WARNING: Failed to update queue snapshot: %v", err)
-			}
-		}
-	}
-
+	// Delivery succeeded - remove from queue and clean up overflow storage
+	q.ack(ctx, id)
 	return nil
 }
