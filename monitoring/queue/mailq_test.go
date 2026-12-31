@@ -253,8 +253,9 @@ func TestQueueMessage_Recipients(t *testing.T) {
 }
 
 func TestGetQueueStats_NonPostfixServer(t *testing.T) {
-	t.Setenv("MAIL_SERVER_TYPE", "stalwart")
-	stats, err := GetQueueStats()
+	t.Parallel()
+	collector := NewCollector(&MockPostqueueExecutor{}, "stalwart")
+	stats, err := collector.GetQueueStats()
 	if err != nil {
 		t.Fatalf("unexpected error for stalwart: %v", err)
 	}
@@ -264,14 +265,24 @@ func TestGetQueueStats_NonPostfixServer(t *testing.T) {
 	if stats.Note == "" {
 		t.Error("expected informational note for non-Postfix server")
 	}
+
+	detailed, err := collector.GetDetailedQueue()
+	if err != nil {
+		t.Fatalf("unexpected detailed error for stalwart: %v", err)
+	}
+	if detailed.Note == "" || len(detailed.Messages) != 0 {
+		t.Errorf("expected empty detailed snapshot with note, got %+v", detailed)
+	}
 }
 
 func TestGetQueueStats_MissingPostqueueBinary(t *testing.T) {
+	t.Parallel()
 	executor := &MockPostqueueExecutor{
 		Output: nil,
 		Err:    exec.ErrNotFound,
 	}
-	stats, err := GetQueueStatsWithExecutor(executor)
+	collector := NewCollector(executor, "postfix")
+	stats, err := collector.GetQueueStats()
 	if err != nil {
 		t.Fatalf("unexpected error for missing postqueue: %v", err)
 	}
@@ -280,5 +291,13 @@ func TestGetQueueStats_MissingPostqueueBinary(t *testing.T) {
 	}
 	if stats.Note == "" {
 		t.Error("expected informational note when postqueue binary is missing")
+	}
+
+	detailed, err := collector.GetDetailedQueue()
+	if err != nil {
+		t.Fatalf("unexpected detailed error for missing postqueue: %v", err)
+	}
+	if detailed.Note == "" || len(detailed.Messages) != 0 {
+		t.Errorf("expected empty detailed snapshot with note, got %+v", detailed)
 	}
 }

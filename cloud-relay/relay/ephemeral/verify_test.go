@@ -292,6 +292,46 @@ func TestWatchAndVerify_Cancellation(t *testing.T) {
 	}
 }
 
+func TestWatchAndVerify_ScanErrorSurfacesErr(t *testing.T) {
+	t.Parallel()
+
+	// Create an unreadable directory to force VerifyNoPersistedMail to fail
+	queueDir := t.TempDir()
+	incomingDir := filepath.Join(queueDir, "incoming")
+	if err := os.Mkdir(incomingDir, 0000); err != nil {
+		t.Fatalf("mkdir incoming: %v", err)
+	}
+	defer os.Chmod(incomingDir, 0755)
+
+	// Skip if running as root (chmod 0000 still readable)
+	if _, err := os.ReadDir(incomingDir); err == nil {
+		t.Skip("directory still readable (likely running as root)")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	alertChan := make(chan VerifyResult, 1)
+	go WatchAndVerify(ctx, 30*time.Millisecond, queueDir, func(result VerifyResult) {
+		select {
+		case alertChan <- result:
+		default:
+		}
+	})
+
+	select {
+	case result := <-alertChan:
+		if result.Clean {
+			t.Error("expected Clean=false on scan error")
+		}
+		if result.Err == nil {
+			t.Error("expected non-nil Err on scan error")
+		}
+	case <-ctx.Done():
+		t.Fatal("timeout waiting for scan error alert")
+	}
+}
+
 func TestIsControlFile(t *testing.T) {
 	tests := []struct {
 		name     string

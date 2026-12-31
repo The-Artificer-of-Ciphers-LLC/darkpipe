@@ -1,7 +1,7 @@
 // Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package main
+package daemon
 
 import (
 	"context"
@@ -21,7 +21,7 @@ import (
 	"github.com/darkpipe/darkpipe/transport/mtls/testutil"
 )
 
-func TestNewRelayRuntime_WireGuardWithoutQueue(t *testing.T) {
+func TestOpen_WireGuardWithoutQueue(t *testing.T) {
 	cfg := testRelayConfig()
 	cfg.TransportType = "wireguard"
 	cfg.QueueEnabled = false
@@ -29,36 +29,36 @@ func TestNewRelayRuntime_WireGuardWithoutQueue(t *testing.T) {
 	server := &fakeRelayServer{}
 	var serverForwarder forward.Forwarder
 
-	runtime, err := newRelayRuntimeWithDeps(cfg, runtimeDeps{
-		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config) relayServer {
+	d, err := openWithDeps(context.Background(), cfg, daemonDeps{
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config, ctx context.Context) relayServer {
 			serverForwarder = forwarder
 			return server
 		},
 	})
 	if err != nil {
-		t.Fatalf("newRelayRuntimeWithDeps() error: %v", err)
+		t.Fatalf("openWithDeps() error: %v", err)
 	}
 
-	if serverForwarder == nil || serverForwarder != runtime.pipeline {
+	if serverForwarder == nil || serverForwarder != d.pipeline {
 		t.Fatal("server did not receive the assembled Pipeline")
 	}
-	if runtime.pipeline.Queue() != nil {
+	if d.pipeline.Queue() != nil {
 		t.Fatal("expected nil queue when QueueEnabled is false")
 	}
 
-	if err := runtime.ListenAndServe(); err != nil {
+	if err := d.ListenAndServe(); err != nil {
 		t.Fatalf("ListenAndServe() error: %v", err)
 	}
 	if !server.listened {
 		t.Fatal("server was not started")
 	}
 
-	if err := runtime.Close(); err != nil {
+	if err := d.Close(); err != nil {
 		t.Fatalf("Close() error: %v", err)
 	}
 }
 
-func TestNewRelayRuntime_MTLSQueueAndOverflowAssembly(t *testing.T) {
+func TestOpen_MTLSQueueAndOverflowAssembly(t *testing.T) {
 	tmpDir := t.TempDir()
 	certs := testutil.GenerateCertFiles(t, tmpDir)
 
@@ -79,31 +79,31 @@ func TestNewRelayRuntime_MTLSQueueAndOverflowAssembly(t *testing.T) {
 	overflow := &stubObjectStore{}
 	var serverForwarder forward.Forwarder
 
-	runtime, err := newRelayRuntimeWithDeps(cfg, runtimeDeps{
+	d, err := openWithDeps(context.Background(), cfg, daemonDeps{
 		overflow: overflow,
-		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config) relayServer {
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config, ctx context.Context) relayServer {
 			serverForwarder = forwarder
 			return server
 		},
 	})
 	if err != nil {
-		t.Fatalf("newRelayRuntimeWithDeps() error: %v", err)
+		t.Fatalf("openWithDeps() error: %v", err)
 	}
 
-	if serverForwarder != runtime.pipeline {
+	if serverForwarder != d.pipeline {
 		t.Fatal("server did not receive assembled Pipeline")
 	}
-	if runtime.pipeline.Queue() == nil {
+	if d.pipeline.Queue() == nil {
 		t.Fatal("expected non-nil MessageQueue on Pipeline")
 	}
 
-	if err := runtime.Shutdown(context.Background()); err != nil {
+	if err := d.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown() error: %v", err)
 	}
 	if !server.shutdown {
 		t.Fatal("server was not shut down")
 	}
-	if err := runtime.Close(); err != nil {
+	if err := d.Close(); err != nil {
 		t.Fatalf("Close() error: %v", err)
 	}
 	if _, err := os.Stat(cfg.QueueSnapshotPath); err != nil {
@@ -111,7 +111,7 @@ func TestNewRelayRuntime_MTLSQueueAndOverflowAssembly(t *testing.T) {
 	}
 }
 
-func TestNewRelayRuntime_ClosesQueueAndRestoresSnapshot(t *testing.T) {
+func TestOpen_ClosesQueueAndRestoresSnapshot(t *testing.T) {
 	tempDir := t.TempDir()
 	snapshotPath := filepath.Join(tempDir, "queue-state", "snapshot.json")
 	keyPath := filepath.Join(tempDir, "queue-state", "identity")
@@ -144,19 +144,19 @@ func TestNewRelayRuntime_ClosesQueueAndRestoresSnapshot(t *testing.T) {
 	cfg.QueueKeyPath = keyPath
 	cfg.QueueSnapshotPath = snapshotPath
 
-	runtime, err := newRelayRuntimeWithDeps(cfg, runtimeDeps{
+	d, err := openWithDeps(context.Background(), cfg, daemonDeps{
 		dialer: stubDialer{fn: func(context.Context) (net.Conn, error) {
 			return nil, errors.New("offline")
 		}},
-		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config) relayServer {
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config, ctx context.Context) relayServer {
 			return &fakeRelayServer{}
 		},
 	})
 	if err != nil {
-		t.Fatalf("newRelayRuntimeWithDeps() error: %v", err)
+		t.Fatalf("openWithDeps() error: %v", err)
 	}
 
-	assembledQueue := runtime.pipeline.Queue()
+	assembledQueue := d.pipeline.Queue()
 	if assembledQueue == nil {
 		t.Fatal("assembledQueue is nil")
 	}
@@ -167,15 +167,15 @@ func TestNewRelayRuntime_ClosesQueueAndRestoresSnapshot(t *testing.T) {
 	if err := os.Remove(snapshotPath); err != nil {
 		t.Fatalf("Remove(snapshot) error: %v", err)
 	}
-	if err := runtime.Close(); err != nil {
+	if err := d.Close(); err != nil {
 		t.Fatalf("Close() error: %v", err)
 	}
 	if _, err := os.Stat(snapshotPath); err != nil {
-		t.Fatalf("snapshot not written on runtime.Close(): %v", err)
+		t.Fatalf("snapshot not written on daemon.Close(): %v", err)
 	}
 }
 
-func TestNewRelayRuntime_RestoresWithoutSnapshotWhenOverflowEnabled(t *testing.T) {
+func TestOpen_RestoresWithoutSnapshotWhenOverflowEnabled(t *testing.T) {
 	tempDir := t.TempDir()
 	keyPath := filepath.Join(tempDir, "queue-state", "identity")
 	snapshotPath := filepath.Join(tempDir, "queue-state", "snapshot.json") // does not exist
@@ -193,58 +193,57 @@ func TestNewRelayRuntime_RestoresWithoutSnapshotWhenOverflowEnabled(t *testing.T
 	cfg.QueueSnapshotPath = snapshotPath
 	cfg.OverflowEnabled = true
 
-	runtime, err := newRelayRuntimeWithDeps(cfg, runtimeDeps{
+	d, err := openWithDeps(context.Background(), cfg, daemonDeps{
 		overflow: overflow,
 		dialer: stubDialer{fn: func(context.Context) (net.Conn, error) {
 			return nil, errors.New("offline")
 		}},
-		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config) relayServer {
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config, ctx context.Context) relayServer {
 			return &fakeRelayServer{}
 		},
 	})
 	if err != nil {
-		t.Fatalf("newRelayRuntimeWithDeps() error: %v", err)
+		t.Fatalf("openWithDeps() error: %v", err)
 	}
-	defer runtime.Close()
+	defer d.Close()
 
 	// Startup should have scanned overflow even without snapshot.json and cleaned up the corrupted object
 	if len(overflow.deleted) != 1 || overflow.deleted[0] != "darkpipe/queue/corrupt" {
-		t.Errorf("expected startup RestoreContext to scan S3 and delete corrupted orphan, deleted=%v", overflow.deleted)
+		t.Errorf("expected startup Open to scan S3 and delete corrupted orphan, deleted=%v", overflow.deleted)
 	}
 }
 
-func TestNewRelayRuntime_StrictModeWarningsDoNotFailAssembly(t *testing.T) {
+func TestOpen_StrictModeWarningsDoNotFailAssembly(t *testing.T) {
 	cfg := testRelayConfig()
 	cfg.StrictModeEnabled = true
 	cfg.QueueEnabled = false
 
-	runtime, err := newRelayRuntimeWithDeps(cfg, runtimeDeps{
+	d, err := openWithDeps(context.Background(), cfg, daemonDeps{
 		strictMode: &fakeStrictMode{
-			generateErr: errors.New("generate failed"),
-			applyErr:    errors.New("apply failed"),
+			applyErr: errors.New("apply failed"),
 		},
-		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config) relayServer {
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config, ctx context.Context) relayServer {
 			return &fakeRelayServer{}
 		},
 	})
 	if err != nil {
-		t.Fatalf("newRelayRuntimeWithDeps() error: %v", err)
+		t.Fatalf("openWithDeps() error: %v", err)
 	}
-	defer runtime.Close()
+	defer d.Close()
 }
 
-func TestNewRelayRuntime_ReturnsTransportErrors(t *testing.T) {
+func TestOpen_ReturnsTransportErrors(t *testing.T) {
 	cfg := testRelayConfig()
 	cfg.TransportType = "mtls"
 	cfg.CACertPath = "/nonexistent/ca.pem"
 	cfg.QueueEnabled = false
 
-	if _, err := newRelayRuntimeWithDeps(cfg, runtimeDeps{}); err == nil {
+	if _, err := openWithDeps(context.Background(), cfg, daemonDeps{}); err == nil {
 		t.Fatal("expected error for missing mTLS cert, got nil")
 	}
 }
 
-func TestNewRelayRuntime_StartsEphemeralWatcherAndTLSMonitorAndCancelsOnClose(t *testing.T) {
+func TestOpen_StartsEphemeralWatcherAndTLSMonitorAndCancelsOnClose(t *testing.T) {
 	cfg := testRelayConfig()
 	cfg.QueueEnabled = false
 	cfg.WebhookURL = "https://webhook.example.test/alert"
@@ -259,10 +258,12 @@ func TestNewRelayRuntime_StartsEphemeralWatcherAndTLSMonitorAndCancelsOnClose(t 
 	var gotAlertFunc func(ephemeral.VerifyResult)
 	var tlsCtx context.Context
 	var gotLogPath string
+	var smtpCtx context.Context
 
-	runtime, err := newRelayRuntimeWithDeps(cfg, runtimeDeps{
+	d, err := openWithDeps(context.Background(), cfg, daemonDeps{
 		notifier: notifier,
-		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config) relayServer {
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config, ctx context.Context) relayServer {
+			smtpCtx = ctx
 			return &fakeRelayServer{}
 		},
 		startEphemeralWatcher: func(ctx context.Context, interval time.Duration, queueDir string, alertFunc func(ephemeral.VerifyResult)) {
@@ -277,7 +278,7 @@ func TestNewRelayRuntime_StartsEphemeralWatcherAndTLSMonitorAndCancelsOnClose(t 
 		},
 	})
 	if err != nil {
-		t.Fatalf("newRelayRuntimeWithDeps() error: %v", err)
+		t.Fatalf("openWithDeps() error: %v", err)
 	}
 
 	if gotInterval != 15*time.Second {
@@ -290,18 +291,31 @@ func TestNewRelayRuntime_StartsEphemeralWatcherAndTLSMonitorAndCancelsOnClose(t 
 		t.Fatalf("tls logPath = %q, want %q", gotLogPath, "/custom/postfix-tls.log")
 	}
 
+	// Verify violation alert
 	gotAlertFunc(ephemeral.VerifyResult{
 		Clean: false,
 		Violations: []ephemeral.Violation{
 			{Path: "/custom/spool/postfix/deferred/123"},
 		},
 	})
+	// Verify scan error alert surfaces real error instead of "0 persisted mail file(s)"
+	gotAlertFunc(ephemeral.VerifyResult{
+		Clean: false,
+		Err:   errors.New("permission denied"),
+	})
+
 	events := notifier.Events()
-	if len(events) != 1 || events[0].Type != "ephemeral_violation" {
-		t.Fatalf("expected ephemeral_violation event, got %+v", events)
+	if len(events) != 2 {
+		t.Fatalf("expected 2 events, got %d: %+v", len(events), events)
+	}
+	if events[0].Type != "ephemeral_violation" || !strings.Contains(events[0].Message, "1 persisted mail file(s)") {
+		t.Errorf("unexpected violation event: %+v", events[0])
+	}
+	if events[1].Type != "ephemeral_violation" || !strings.Contains(events[1].Message, "permission denied") {
+		t.Errorf("unexpected scan error event: %+v", events[1])
 	}
 
-	if err := runtime.Close(); err != nil {
+	if err := d.Close(); err != nil {
 		t.Fatalf("Close() error: %v", err)
 	}
 	if ephemeralCtx == nil || ephemeralCtx.Err() == nil {
@@ -309,6 +323,37 @@ func TestNewRelayRuntime_StartsEphemeralWatcherAndTLSMonitorAndCancelsOnClose(t 
 	}
 	if tlsCtx == nil || tlsCtx.Err() == nil {
 		t.Fatal("TLS monitor context was not canceled on Close()")
+	}
+	if smtpCtx == nil || smtpCtx.Err() == nil {
+		t.Fatal("SMTP server context was not canceled on Close()")
+	}
+}
+
+func TestOpen_CloseWaitsForBackgroundGoroutinesBeforeClosingNotifier(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := testRelayConfig()
+	cfg.QueueEnabled = false
+	cfg.PostfixQueueDir = tmpDir
+	cfg.EphemeralCheckInterval = 10 * time.Millisecond
+	cfg.PostfixLogPath = filepath.Join(tmpDir, "tls.log")
+
+	notifier := &fakeNotifier{}
+	d, err := openWithDeps(context.Background(), cfg, daemonDeps{
+		notifier: notifier,
+		newSMTPServer: func(forwarder forward.Forwarder, cfg *config.Config, ctx context.Context) relayServer {
+			return &fakeRelayServer{}
+		},
+	})
+	if err != nil {
+		t.Fatalf("openWithDeps() error: %v", err)
+	}
+
+	time.Sleep(30 * time.Millisecond)
+	if err := d.Close(); err != nil {
+		t.Fatalf("Close() error: %v", err)
+	}
+	if !notifier.Closed() {
+		t.Fatal("expected notifier to be closed on Close()")
 	}
 }
 
@@ -354,6 +399,62 @@ func TestRunTLSMonitor_TailsLogFileAndEmitsNotification(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("runTLSMonitor did not exit after context cancellation")
+	}
+}
+
+func TestTailFileReader_HandlesRotationAndTruncation(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "postfix-tls.log")
+	if err := os.WriteFile(logPath, []byte("line1\n"), 0644); err != nil {
+		t.Fatalf("WriteFile(initial) error: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	reader := newTailFileReader(ctx, logPath, 10*time.Millisecond)
+	defer reader.Close()
+
+	buf := make([]byte, 128)
+	n, err := reader.Read(buf)
+	if err != nil {
+		t.Fatalf("Read(1) error: %v", err)
+	}
+	if string(buf[:n]) != "line1\n" {
+		t.Fatalf("Read(1) = %q, want %q", string(buf[:n]), "line1\n")
+	}
+
+	// Rotate: rename old file and create a new inode at logPath
+	rotatedPath := filepath.Join(dir, "postfix-tls.log.1")
+	if err := os.Rename(logPath, rotatedPath); err != nil {
+		t.Fatalf("Rename() error: %v", err)
+	}
+	if err := os.WriteFile(logPath, []byte("rotated2\n"), 0644); err != nil {
+		t.Fatalf("WriteFile(rotated) error: %v", err)
+	}
+
+	n, err = reader.Read(buf)
+	if err != nil {
+		t.Fatalf("Read(rotated) error: %v", err)
+	}
+	if string(buf[:n]) != "rotated2\n" {
+		t.Fatalf("Read(rotated) = %q, want %q", string(buf[:n]), "rotated2\n")
+	}
+
+	// Truncate in place (copytruncate) and write shorter content
+	if err := os.Truncate(logPath, 0); err != nil {
+		t.Fatalf("Truncate() error: %v", err)
+	}
+	if err := os.WriteFile(logPath, []byte("trunc3\n"), 0644); err != nil {
+		t.Fatalf("WriteFile(truncated) error: %v", err)
+	}
+
+	n, err = reader.Read(buf)
+	if err != nil {
+		t.Fatalf("Read(truncated) error: %v", err)
+	}
+	if string(buf[:n]) != "trunc3\n" {
+		t.Fatalf("Read(truncated) = %q, want %q", string(buf[:n]), "trunc3\n")
 	}
 }
 
@@ -443,15 +544,10 @@ func (s *fakeRelayServer) Shutdown(ctx context.Context) error {
 }
 
 type fakeStrictMode struct {
-	generateErr error
-	applyErr    error
+	applyErr error
 }
 
-func (s *fakeStrictMode) GeneratePolicyMap() error {
-	return s.generateErr
-}
-
-func (s *fakeStrictMode) ApplyToPostfix() error {
+func (s *fakeStrictMode) Apply() error {
 	return s.applyErr
 }
 
@@ -481,4 +577,10 @@ func (n *fakeNotifier) Events() []notify.Event {
 	out := make([]notify.Event, len(n.events))
 	copy(out, n.events)
 	return out
+}
+
+func (n *fakeNotifier) Closed() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.closed
 }

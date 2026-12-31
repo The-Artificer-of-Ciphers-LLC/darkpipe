@@ -1,53 +1,58 @@
 // Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-
 package health
 
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
-	"github.com/darkpipe/darkpipe/transport/health"
+	thealth "github.com/darkpipe/darkpipe/transport/health"
 )
+
+// TunnelConfig configures transport tunnel health checks explicitly without reading environment variables.
+type TunnelConfig struct {
+	TransportType string
+	WireGuard     thealth.WireGuardConfig
+	MTLS          thealth.MTLSConfig
+}
+
+// NewTunnelChecker returns a CheckFunc that checks the configured transport tunnel.
+func NewTunnelChecker(cfg TunnelConfig) CheckFunc {
+	return func(ctx context.Context) CheckResult {
+		return CheckTunnel(ctx, cfg)
+	}
+}
 
 // CheckTunnel performs a health check on the configured transport tunnel
 // (WireGuard or mTLS) by leveraging the transport/health package.
-func CheckTunnel(ctx context.Context) CheckResult {
+func CheckTunnel(ctx context.Context, cfg TunnelConfig) CheckResult {
 	result := CheckResult{
 		Name:   "tunnel",
 		Status: "ok",
 	}
 
-	// Determine transport type from environment
-	transportType := os.Getenv("TRANSPORT_TYPE")
+	transportType := cfg.TransportType
 	if transportType == "" {
-		transportType = "wireguard" // default
+		transportType = "wireguard"
 	}
 
-	var status health.HealthStatus
+	var status thealth.HealthStatus
 
 	switch transportType {
 	case "wireguard":
-		cfg := &health.WireGuardConfig{
-			DeviceName:      os.Getenv("WG_DEVICE_NAME"),
-			MaxHandshakeAge: 5 * time.Minute,
+		wgCfg := cfg.WireGuard
+		if wgCfg.DeviceName == "" {
+			wgCfg.DeviceName = "wg0"
 		}
-		if cfg.DeviceName == "" {
-			cfg.DeviceName = "wg0"
+		if wgCfg.MaxHandshakeAge <= 0 {
+			wgCfg.MaxHandshakeAge = 5 * time.Minute
 		}
-		status = health.Check(health.WireGuard, cfg)
+		status = thealth.CheckWireGuard(ctx, wgCfg)
 
 	case "mtls":
-		cfg := &health.MTLSConfig{
-			ServerAddr: os.Getenv("MTLS_SERVER"),
-			CACertPath: os.Getenv("MTLS_CA_CERT"),
-			CertPath:   os.Getenv("MTLS_CLIENT_CERT"),
-			KeyPath:    os.Getenv("MTLS_CLIENT_KEY"),
-		}
-		status = health.Check(health.MTLS, cfg)
+		status = thealth.CheckMTLS(ctx, cfg.MTLS)
 
 	default:
 		result.Status = "error"
@@ -55,7 +60,6 @@ func CheckTunnel(ctx context.Context) CheckResult {
 		return result
 	}
 
-	// Convert transport HealthStatus to CheckResult
 	if !status.Healthy {
 		result.Status = "error"
 		result.Message = status.Error

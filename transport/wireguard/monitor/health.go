@@ -13,7 +13,7 @@
 package monitor
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -25,9 +25,6 @@ import (
 // With PersistentKeepalive=25s, handshakes refresh every ~2 minutes.
 // Five minutes gives comfortable margin before alerting.
 const DefaultMaxHandshakeAge = 5 * time.Minute
-
-// DefaultMonitorInterval is the default tick interval for the Monitor loop.
-const DefaultMonitorInterval = 30 * time.Second
 
 // PeerHealth holds the health state of a single WireGuard peer.
 type PeerHealth struct {
@@ -67,39 +64,16 @@ func CheckTunnelHealth(deviceName string, maxHandshakeAge time.Duration) error {
 	}
 	defer client.Close()
 
-	return checkHealth(client, deviceName, maxHandshakeAge)
+	return checkTunnelHealthWithClient(client, deviceName, maxHandshakeAge)
 }
 
 // checkTunnelHealthWithClient is an internal function that accepts an existing
 // client. Used for testing.
 func checkTunnelHealthWithClient(client wgClient, deviceName string, maxHandshakeAge time.Duration) error {
-	return checkHealth(client, deviceName, maxHandshakeAge)
-}
-
-func checkHealth(client wgClient, deviceName string, maxHandshakeAge time.Duration) error {
-	device, err := client.Device(deviceName)
-	if err != nil {
-		return fmt.Errorf("get device %s: %w", deviceName, err)
+	th := getTunnelHealthWithClient(client, deviceName, maxHandshakeAge)
+	if !th.Healthy {
+		return errors.New(th.Error)
 	}
-
-	if len(device.Peers) == 0 {
-		return fmt.Errorf("no peers configured on %s", deviceName)
-	}
-
-	for _, peer := range device.Peers {
-		// A zero handshake time means no handshake has ever completed.
-		if peer.LastHandshakeTime.IsZero() {
-			return fmt.Errorf("peer %s: no handshake completed yet",
-				peer.PublicKey.String()[:16])
-		}
-
-		age := time.Since(peer.LastHandshakeTime)
-		if age > maxHandshakeAge {
-			return fmt.Errorf("peer %s: handshake too old (%s > %s)",
-				peer.PublicKey.String()[:16], age.Round(time.Second), maxHandshakeAge)
-		}
-	}
-
 	return nil
 }
 
@@ -152,7 +126,7 @@ func getTunnelHealthWithClient(client wgClient, deviceName string, maxHandshakeA
 			ph.Healthy = false
 			th.Healthy = false
 			if th.Error == "" {
-				th.Error = fmt.Sprintf("peer %s: no handshake completed", ph.PublicKey[:16])
+				th.Error = fmt.Sprintf("peer %s: no handshake completed", shortPubKey(ph.PublicKey))
 			}
 		} else {
 			ph.HandshakeAge = time.Since(peer.LastHandshakeTime)
@@ -161,7 +135,7 @@ func getTunnelHealthWithClient(client wgClient, deviceName string, maxHandshakeA
 				th.Healthy = false
 				if th.Error == "" {
 					th.Error = fmt.Sprintf("peer %s: handshake too old (%s)",
-						ph.PublicKey[:16], ph.HandshakeAge.Round(time.Second))
+						shortPubKey(ph.PublicKey), ph.HandshakeAge.Round(time.Second))
 				}
 			}
 		}
@@ -172,65 +146,9 @@ func getTunnelHealthWithClient(client wgClient, deviceName string, maxHandshakeA
 	return th
 }
 
-// Monitor continuously checks the health of a WireGuard device at the given
-// interval. When a health check fails, alertFn is called with the error.
-// Monitor respects context cancellation for clean shutdown.
-//
-// Example:
-//
-//	ctx, cancel := context.WithCancel(context.Background())
-//	defer cancel()
-//	Monitor(ctx, "wg0", 30*time.Second, func(err error) {
-//	    log.Printf("ALERT: %v", err)
-//	})
-func Monitor(ctx context.Context, deviceName string, interval time.Duration, alertFn func(error)) {
-	if interval <= 0 {
-		interval = DefaultMonitorInterval
+func shortPubKey(key string) string {
+	if len(key) <= 16 {
+		return key
 	}
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := CheckTunnelHealth(deviceName, DefaultMaxHandshakeAge); err != nil {
-				alertFn(err)
-			}
-		}
-	}
-}
-
-// MonitorWithClient is like Monitor but accepts a custom client factory for
-// testing. The factory is called once at monitor start.
-func MonitorWithClient(ctx context.Context, clientFactory func() (wgClient, error), deviceName string, interval time.Duration, maxAge time.Duration, alertFn func(error)) {
-	if interval <= 0 {
-		interval = DefaultMonitorInterval
-	}
-	if maxAge <= 0 {
-		maxAge = DefaultMaxHandshakeAge
-	}
-
-	client, err := clientFactory()
-	if err != nil {
-		alertFn(fmt.Errorf("wgctrl init: %w", err))
-		return
-	}
-	defer client.Close()
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := checkHealth(client, deviceName, maxAge); err != nil {
-				alertFn(err)
-			}
-		}
-	}
+	return key[:16]
 }

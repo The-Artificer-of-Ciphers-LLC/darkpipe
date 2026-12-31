@@ -6,25 +6,31 @@ package tls
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestStrictMode_GeneratePolicyMapWithStrictEnabled(t *testing.T) {
-	tmpFile := "/tmp/darkpipe_test_policy_map"
-	defer os.Remove(tmpFile)
-	defer os.Remove(tmpFile + ".lmdb")
+func TestStrictMode_ApplyWithStrictEnabled(t *testing.T) {
+	tmpFile := filepath.Join(t.TempDir(), "tls_policy")
 
+	var ranCommands []string
 	strict := &StrictMode{
 		Enabled:            true,
 		RefuseAllPlaintext: true,
 		PolicyMapPath:      tmpFile,
+		isPostfixRunning:   func() bool { return false },
+		runCmd: func(name string, args ...string) ([]byte, error) {
+			ranCommands = append(ranCommands, name+" "+strings.Join(args, " "))
+			return nil, nil
+		},
 	}
 
-	// Note: GeneratePolicyMap will fail without postmap available, which is expected in test environment
-	err := strict.GeneratePolicyMap()
+	if err := strict.Apply(); err != nil {
+		t.Fatalf("Apply() error: %v", err)
+	}
 
-	// Check that the policy file was created (even if postmap fails)
+	// Check that the policy file was created
 	content, readErr := os.ReadFile(tmpFile)
 	if readErr != nil {
 		t.Fatalf("Expected policy map file to be created, got error: %v", readErr)
@@ -35,24 +41,27 @@ func TestStrictMode_GeneratePolicyMapWithStrictEnabled(t *testing.T) {
 		t.Errorf("Expected policy map to contain '* encrypt', got: %s", contentStr)
 	}
 
-	// We expect postmap to fail in test environment (no postmap binary), so don't fail the test on that
-	if err != nil && !strings.Contains(err.Error(), "postmap") {
-		t.Errorf("Unexpected error: %v", err)
+	if len(ranCommands) == 0 || !strings.HasPrefix(ranCommands[0], "postmap ") {
+		t.Errorf("Expected postmap command first, got: %v", ranCommands)
 	}
 }
 
-func TestStrictMode_GeneratePolicyMapWithStrictDisabled(t *testing.T) {
-	tmpFile := "/tmp/darkpipe_test_policy_map_disabled"
-	defer os.Remove(tmpFile)
+func TestStrictMode_ApplyWithStrictDisabled(t *testing.T) {
+	tmpFile := filepath.Join(t.TempDir(), "tls_policy_disabled")
 
+	var ranCommands []string
 	strict := &StrictMode{
 		Enabled:            false,
 		RefuseAllPlaintext: false,
 		PolicyMapPath:      tmpFile,
+		isPostfixRunning:   func() bool { return false },
+		runCmd: func(name string, args ...string) ([]byte, error) {
+			ranCommands = append(ranCommands, name+" "+strings.Join(args, " "))
+			return nil, nil
+		},
 	}
 
-	err := strict.GeneratePolicyMap()
-	if err != nil {
+	if err := strict.Apply(); err != nil {
 		t.Fatalf("Expected no error when strict mode disabled, got: %v", err)
 	}
 
@@ -116,7 +125,7 @@ func TestStrictMode_NewStrictMode(t *testing.T) {
 	}
 }
 
-func TestStrictMode_ApplyToPostfixReloadsOnlyWhenRunning(t *testing.T) {
+func TestStrictMode_ApplyReloadsOnlyWhenRunning(t *testing.T) {
 	tests := []struct {
 		name           string
 		enabled        bool
@@ -151,11 +160,12 @@ func TestStrictMode_ApplyToPostfixReloadsOnlyWhenRunning(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tmpFile := filepath.Join(t.TempDir(), "tls_policy")
 			var ranCommands []string
 			strict := &StrictMode{
 				Enabled:            tt.enabled,
 				RefuseAllPlaintext: tt.enabled,
-				PolicyMapPath:      "/etc/postfix/tls_policy",
+				PolicyMapPath:      tmpFile,
 				isPostfixRunning:   func() bool { return tt.postfixRunning },
 				runCmd: func(name string, args ...string) ([]byte, error) {
 					ranCommands = append(ranCommands, name+" "+strings.Join(args, " "))
@@ -163,8 +173,8 @@ func TestStrictMode_ApplyToPostfixReloadsOnlyWhenRunning(t *testing.T) {
 				},
 			}
 
-			if err := strict.ApplyToPostfix(); err != nil {
-				t.Fatalf("ApplyToPostfix() error: %v", err)
+			if err := strict.Apply(); err != nil {
+				t.Fatalf("Apply() error: %v", err)
 			}
 
 			gotReload := false

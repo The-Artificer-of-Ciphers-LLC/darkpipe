@@ -280,27 +280,6 @@ func TestDeliveryTracker_ThreadSafety(t *testing.T) {
 	}
 }
 
-func TestGetDeliveryStatus(t *testing.T) {
-	tracker := NewDeliveryTracker(100)
-
-	tracker.Record(&LogEntry{Status: "delivered", Timestamp: time.Now()})
-	tracker.Record(&LogEntry{Status: "deferred", Timestamp: time.Now()})
-
-	status := GetDeliveryStatus(tracker, 5)
-
-	if status.Stats.Total != 2 {
-		t.Errorf("expected 2 total, got %d", status.Stats.Total)
-	}
-
-	if len(status.RecentEntries) != 2 {
-		t.Errorf("expected 2 recent entries, got %d", len(status.RecentEntries))
-	}
-
-	if status.Timestamp.IsZero() {
-		t.Error("expected non-zero timestamp")
-	}
-}
-
 // Helper function for tests
 func intToStringSimple(n int) string {
 	if n == 0 {

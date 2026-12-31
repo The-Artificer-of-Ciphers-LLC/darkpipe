@@ -18,6 +18,7 @@ import (
 type mockDeliver struct {
 	mu           sync.Mutex
 	forwardCalls int
+	delivered    []string
 	forwardError error
 }
 
@@ -25,13 +26,31 @@ func (m *mockDeliver) deliver(ctx context.Context, from string, to []string, bod
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.forwardCalls++
-	return m.forwardError
+	if m.forwardError != nil {
+		return m.forwardError
+	}
+	if id, err := extractMessageID(body); err == nil {
+		m.delivered = append(m.delivered, id)
+	}
+	return nil
+}
+
+func (m *mockDeliver) setError(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.forwardError = err
 }
 
 func (m *mockDeliver) getCallCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.forwardCalls
+}
+
+func (m *mockDeliver) getDelivered() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.delivered...)
 }
 
 func TestProcessQueue_DeliversWhenOnline(t *testing.T) {
@@ -167,33 +186,31 @@ func TestProcessQueue_RateLimit(t *testing.T) {
 
 func TestProcessQueue_PurgesExpired(t *testing.T) {
 	tempDir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	cfg := QueueConfig{
 		KeyPath:      filepath.Join(tempDir, "identity"),
 		MaxRAMBytes:  10 * 1024 * 1024,
 		MaxMessages:  100,
 		TTLHours:     1, // 1 hour TTL
 		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
+		Clock:        func() time.Time { return now },
 	}
 
-	q, err := NewMessageQueue(cfg)
+	ctx := context.Background()
+	q, err := Open(ctx, cfg)
 	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		t.Fatalf("Open() error: %v", err)
 	}
 	defer q.Close()
 
-	// Enqueue a message
-	ctx := context.Background()
+	// Enqueue a message at T0
 	msgData := []byte("Message-ID: <old@example.com>\r\n\r\nOld message")
 	if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader(msgData)); err != nil {
 		t.Fatalf("Enqueue() error: %v", err)
 	}
 
-	// Manually set the message's enqueue time to 2 hours ago
-	q.mu.Lock()
-	for _, msg := range q.messages {
-		msg.EnqueuedAt = time.Now().Add(-2 * time.Hour)
-	}
-	q.mu.Unlock()
+	// Advance clock past TTL
+	now = now.Add(2 * time.Hour)
 
 	// Create mock deliver
 	mock := &mockDeliver{}
@@ -298,21 +315,23 @@ func TestProcessSingle(t *testing.T) {
 
 func TestProcessQueue_SkipsCorruptedHead(t *testing.T) {
 	tempDir := t.TempDir()
+	store := newMockObjectStore()
 	cfg := QueueConfig{
 		KeyPath:      filepath.Join(tempDir, "identity"),
 		MaxRAMBytes:  10 * 1024 * 1024,
-		MaxMessages:  100,
+		MaxMessages:  1, // First message spills to overflow when second is enqueued
 		TTLHours:     24,
 		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
+		Overflow:     store,
 	}
 
-	q, err := NewMessageQueue(cfg)
+	ctx := context.Background()
+	q, err := Open(ctx, cfg)
 	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		t.Fatalf("Open() error: %v", err)
 	}
 	defer q.Close()
 
-	ctx := context.Background()
 	if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader([]byte("Message-ID: <corrupt-head@example.com>\r\n\r\nBad"))); err != nil {
 		t.Fatalf("Enqueue(corrupt) error: %v", err)
 	}
@@ -320,10 +339,11 @@ func TestProcessQueue_SkipsCorruptedHead(t *testing.T) {
 		t.Fatalf("Enqueue(healthy) error: %v", err)
 	}
 
-	// Corrupt the head message
-	q.mu.Lock()
-	q.messages["<corrupt-head@example.com>"].EncryptedData[0] ^= 0xFF
-	q.mu.Unlock()
+	// Corrupt the overflowed head object in the ObjectStore
+	corruptKey := sanitizeMessageIDToKey("<corrupt-head@example.com>")
+	store.mu.Lock()
+	store.objects[corruptKey][len(store.objects[corruptKey])-1] ^= 0xFF
+	store.mu.Unlock()
 
 	mock := &mockDeliver{}
 	q.processQueue(ctx, mock.deliver)
@@ -334,5 +354,161 @@ func TestProcessQueue_SkipsCorruptedHead(t *testing.T) {
 	}
 	if q.Len() != 0 {
 		t.Errorf("Queue length = %d after processing, want 0", q.Len())
+	}
+}
+
+func TestProcessQueue_FailedDeliveryPreservesEnqueuedAtAndExpiresAtTTL(t *testing.T) {
+	tempDir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	cfg := QueueConfig{
+		KeyPath:      filepath.Join(tempDir, "identity"),
+		MaxRAMBytes:  10 * 1024 * 1024,
+		MaxMessages:  100,
+		TTLHours:     1,
+		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
+		Clock:        func() time.Time { return now },
+	}
+
+	ctx := context.Background()
+	q, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer q.Close()
+
+	if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader([]byte("Message-ID: <ttl-nack@example.com>\r\n\r\nBody"))); err != nil {
+		t.Fatalf("Enqueue() error: %v", err)
+	}
+
+	// Advance 30 minutes and fail delivery (nack should preserve original EnqueuedAt)
+	now = now.Add(30 * time.Minute)
+	mock := &mockDeliver{forwardError: errors.New("offline")}
+	failCtx, failCancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	q.processQueue(failCtx, mock.deliver)
+	failCancel()
+
+	if q.Len() != 1 {
+		t.Fatalf("Len() = %d after failed delivery, want 1", q.Len())
+	}
+
+	// Advance another 31 minutes (total 61m > 1h TTL) and allow delivery
+	now = now.Add(31 * time.Minute)
+	mock.setError(nil)
+	callsBefore := mock.getCallCount()
+	q.processQueue(ctx, mock.deliver)
+
+	if q.Len() != 0 {
+		t.Errorf("Len() = %d after TTL expiry, want 0", q.Len())
+	}
+	if mock.getCallCount() != callsBefore {
+		t.Errorf("expected 0 delivery attempts after TTL expiry, got %d", mock.getCallCount()-callsBefore)
+	}
+}
+
+func TestProcessQueue_FailedDeliveryPreservesFIFOOrder(t *testing.T) {
+	tempDir := t.TempDir()
+	cfg := QueueConfig{
+		KeyPath:      filepath.Join(tempDir, "identity"),
+		MaxRAMBytes:  10 * 1024 * 1024,
+		MaxMessages:  100,
+		TTLHours:     24,
+		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
+	}
+
+	ctx := context.Background()
+	q, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer q.Close()
+
+	ids := []string{"<fifo-1@example.com>", "<fifo-2@example.com>", "<fifo-3@example.com>"}
+	for _, id := range ids {
+		msg := []byte("Message-ID: " + id + "\r\n\r\nBody " + id)
+		if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader(msg)); err != nil {
+			t.Fatalf("Enqueue(%s) error: %v", id, err)
+		}
+	}
+
+	mock := &mockDeliver{forwardError: errors.New("offline")}
+	failCtx, failCancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	q.processQueue(failCtx, mock.deliver)
+	failCancel()
+
+	if q.Len() != 3 {
+		t.Fatalf("Len() = %d after failed delivery, want 3", q.Len())
+	}
+
+	mock.setError(nil)
+	q.processQueue(ctx, mock.deliver)
+
+	if q.Len() != 0 {
+		t.Fatalf("Len() = %d after successful delivery, want 0", q.Len())
+	}
+	got := mock.getDelivered()
+	if len(got) != 3 || got[0] != ids[0] || got[1] != ids[1] || got[2] != ids[2] {
+		t.Errorf("delivered order = %v, want %v", got, ids)
+	}
+}
+
+func TestProcessQueue_FailedOverflowDeliveryDoesNotOrphanS3Objects(t *testing.T) {
+	tempDir := t.TempDir()
+	store := newMockObjectStore()
+	cfg := QueueConfig{
+		KeyPath:      filepath.Join(tempDir, "identity"),
+		MaxRAMBytes:  10 * 1024 * 1024,
+		MaxMessages:  1,
+		TTLHours:     24,
+		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
+		Overflow:     store,
+	}
+
+	ctx := context.Background()
+	q, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer q.Close()
+
+	// Enqueue 2 messages so the first spills to S3 overflow
+	for _, id := range []string{"<s3-1@example.com>", "<s3-2@example.com>"} {
+		msg := []byte("Message-ID: " + id + "\r\n\r\nBody " + id)
+		if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader(msg)); err != nil {
+			t.Fatalf("Enqueue(%s) error: %v", id, err)
+		}
+	}
+
+	store.mu.Lock()
+	initialCount := len(store.objects)
+	store.mu.Unlock()
+	if initialCount != 1 {
+		t.Fatalf("initial S3 objects = %d, want 1", initialCount)
+	}
+
+	// Fail delivery (nack should keep S3 object in place without creating duplicates)
+	mock := &mockDeliver{forwardError: errors.New("offline")}
+	failCtx, failCancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	q.processQueue(failCtx, mock.deliver)
+	failCancel()
+
+	store.mu.Lock()
+	afterFailCount := len(store.objects)
+	store.mu.Unlock()
+	if afterFailCount != 1 {
+		t.Fatalf("S3 objects after failed delivery = %d, want 1", afterFailCount)
+	}
+
+	// Succeed delivery (ack should delete S3 object)
+	mock.setError(nil)
+	q.processQueue(ctx, mock.deliver)
+
+	store.mu.Lock()
+	afterAckCount := len(store.objects)
+	store.mu.Unlock()
+	if afterAckCount != 0 {
+		t.Errorf("S3 objects after ack = %d, want 0 (orphaned object)", afterAckCount)
+	}
+	if q.Len() != 0 {
+		t.Errorf("Len() = %d, want 0", q.Len())
 	}
 }

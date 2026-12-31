@@ -30,11 +30,34 @@ func NewStrictMode(enabled bool) *StrictMode {
 	}
 }
 
-// GeneratePolicyMap creates a Postfix TLS policy map file if strict mode requires it.
-// When RefuseAllPlaintext is true, generates a catch-all "* encrypt" rule.
-func (s *StrictMode) GeneratePolicyMap() error {
+// Apply generates the Postfix TLS policy map (when RefuseAllPlaintext is enabled)
+// and applies strict mode settings to Postfix in a single step.
+func (s *StrictMode) Apply() error {
+	if !s.Enabled {
+		return s.DisableStrictMode()
+	}
+
+	if err := s.generatePolicyMap(); err != nil {
+		return err
+	}
+
+	// Set TLS security level to 'encrypt' for both inbound and outbound
+	// This means TLS is REQUIRED for all connections
+	commands := [][]string{
+		{"postconf", "-e", "smtp_tls_security_level=encrypt"},  // Outbound (relay to remote MTAs)
+		{"postconf", "-e", "smtpd_tls_security_level=encrypt"}, // Inbound (accept from internet)
+	}
+
+	if s.RefuseAllPlaintext {
+		// Add policy map reference (though security_level=encrypt already enforces it globally)
+		commands = append(commands, []string{"postconf", "-e", fmt.Sprintf("smtp_tls_policy_maps=lmdb:%s", s.PolicyMapPath)})
+	}
+
+	return s.applyCommandsAndReload(commands)
+}
+
+func (s *StrictMode) generatePolicyMap() error {
 	if !s.RefuseAllPlaintext {
-		// No policy map needed if not refusing all plaintext
 		return nil
 	}
 
@@ -53,28 +76,6 @@ func (s *StrictMode) GeneratePolicyMap() error {
 	}
 
 	return nil
-}
-
-// ApplyToPostfix applies strict mode settings to Postfix configuration.
-// Uses postconf to dynamically update settings without editing main.cf.
-func (s *StrictMode) ApplyToPostfix() error {
-	if !s.Enabled {
-		return s.DisableStrictMode()
-	}
-
-	// Set TLS security level to 'encrypt' for both inbound and outbound
-	// This means TLS is REQUIRED for all connections
-	commands := [][]string{
-		{"postconf", "-e", "smtp_tls_security_level=encrypt"},  // Outbound (relay to remote MTAs)
-		{"postconf", "-e", "smtpd_tls_security_level=encrypt"}, // Inbound (accept from internet)
-	}
-
-	if s.RefuseAllPlaintext {
-		// Add policy map reference (though security_level=encrypt already enforces it globally)
-		commands = append(commands, []string{"postconf", "-e", fmt.Sprintf("smtp_tls_policy_maps=lmdb:%s", s.PolicyMapPath)})
-	}
-
-	return s.applyCommandsAndReload(commands)
 }
 
 // DisableStrictMode reverts Postfix to opportunistic TLS ('may' security level).

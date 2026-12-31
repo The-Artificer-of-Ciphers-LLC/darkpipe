@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"time"
 )
@@ -47,34 +46,41 @@ func (r *RealPostqueueExecutor) Execute() ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
-// defaultExecutor is the default postqueue executor.
-var defaultExecutor PostqueueExecutor = &RealPostqueueExecutor{}
-
-// SetPostqueueExecutor allows injecting a custom executor (primarily for testing).
-func SetPostqueueExecutor(executor PostqueueExecutor) {
-	defaultExecutor = executor
+// Collector gathers Postfix mail queue statistics using an injected executor
+// and explicit mail server type.
+type Collector struct {
+	executor       PostqueueExecutor
+	mailServerType string
 }
 
-// isPostfixServer returns true when MAIL_SERVER_TYPE is unset or a Postfix-based server.
-func isPostfixServer() (bool, string) {
-	serverType := os.Getenv("MAIL_SERVER_TYPE")
-	if serverType == "" || serverType == "postfix" || serverType == "postfix-dovecot" {
-		return true, serverType
+// NewCollector creates a queue Collector with the given executor and mail server type.
+// If executor is nil, RealPostqueueExecutor is used.
+func NewCollector(executor PostqueueExecutor, mailServerType string) *Collector {
+	if executor == nil {
+		executor = &RealPostqueueExecutor{}
 	}
-	return false, serverType
+	return &Collector{
+		executor:       executor,
+		mailServerType: mailServerType,
+	}
+}
+
+// isPostfixServer returns true when mailServerType is empty or a Postfix-based server.
+func isPostfixServer(serverType string) bool {
+	return serverType == "" || serverType == "postfix" || serverType == "postfix-dovecot"
 }
 
 // GetQueueStats retrieves queue statistics from Postfix.
 // For non-Postfix mail servers (e.g. stalwart, maddy) or when postqueue is unavailable,
 // it returns empty/healthy stats with an informational note instead of an error.
-func GetQueueStats() (*QueueStats, error) {
-	if ok, serverType := isPostfixServer(); !ok {
+func (c *Collector) GetQueueStats() (*QueueStats, error) {
+	if !isPostfixServer(c.mailServerType) {
 		return &QueueStats{
 			Timestamp: time.Now(),
-			Note:      fmt.Sprintf("queue monitoring not applicable for %s", serverType),
+			Note:      fmt.Sprintf("queue monitoring not applicable for %s", c.mailServerType),
 		}, nil
 	}
-	return GetQueueStatsWithExecutor(defaultExecutor)
+	return GetQueueStatsWithExecutor(c.executor)
 }
 
 // GetQueueStatsWithExecutor retrieves queue stats using the provided executor.

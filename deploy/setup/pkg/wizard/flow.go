@@ -8,11 +8,9 @@ import (
 	"fmt"
 
 	"github.com/AlecAivazis/survey/v2"
-	"github.com/darkpipe/darkpipe/deploy/setup/pkg/imapsync"
-	"github.com/darkpipe/darkpipe/deploy/setup/pkg/mailmigrate"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationdest"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationsource"
-	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationsync"
 	"github.com/pterm/pterm"
 )
 
@@ -80,7 +78,8 @@ func (ptermSurveyUI) Confirm(message string, defaultVal bool) (bool, error) {
 type FlowDeps struct {
 	Source      migrationsource.Module
 	Dest        migrationdest.Module
-	NewIMAPSync func(source, dest *imapclient.Client, state *mailmigrate.MigrationState, mapper *mailmigrate.FolderMapper, statePath string) imapsync.Module
+	NewSync     func(cfg migrationsync.Config) (migrationsync.Module, error)
+	NewProgress func() migrationsync.ProgressReporter
 	UI          FlowUI
 }
 
@@ -89,7 +88,8 @@ func DefaultDeps() FlowDeps {
 	return FlowDeps{
 		Source:      migrationsource.New(),
 		Dest:        migrationdest.New(),
-		NewIMAPSync: imapsync.New,
+		NewSync:     migrationsync.New,
+		NewProgress: func() migrationsync.ProgressReporter { return NewMigrationProgress() },
 		UI:          ptermSurveyUI{},
 	}
 }
@@ -108,8 +108,11 @@ func NewFlow(deps FlowDeps) *Flow {
 	if deps.Dest == nil {
 		deps.Dest = defaults.Dest
 	}
-	if deps.NewIMAPSync == nil {
-		deps.NewIMAPSync = defaults.NewIMAPSync
+	if deps.NewSync == nil {
+		deps.NewSync = defaults.NewSync
+	}
+	if deps.NewProgress == nil {
+		deps.NewProgress = defaults.NewProgress
 	}
 	if deps.UI == nil {
 		deps.UI = defaults.UI
@@ -133,13 +136,13 @@ func (f *Flow) Run(ctx context.Context, cfg *MigrationConfig) error {
 	}
 
 	ui.Info("Connecting to source provider...")
-	sourceIMAP, sourceCalDAV, sourceCardDAV, err := f.connectToSource(ctx, cfg)
+	srcAdapters, err := f.connectToSource(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("source connection failed: %w", err)
 	}
 	defer func() {
-		if sourceIMAP != nil {
-			sourceIMAP.Close()
+		if srcAdapters.IMAP != nil {
+			srcAdapters.IMAP.Close()
 		}
 	}()
 
@@ -148,39 +151,44 @@ func (f *Flow) Run(ctx context.Context, cfg *MigrationConfig) error {
 	}
 
 	ui.Info("Connecting to destination DarkPipe server...")
-	destIMAP, destCalDAV, destCardDAV, err := f.connectToDestination(ctx, cfg)
+	destAdapters, err := f.connectToDestination(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("destination connection failed: %w", err)
 	}
 	defer func() {
-		if destIMAP != nil {
-			destIMAP.Close()
+		if destAdapters.IMAP != nil {
+			destAdapters.IMAP.Close()
 		}
 	}()
 
-	state, err := mailmigrate.NewMigrationState(cfg.StatePath)
+	labelsAsKeywords := cfg.Provider != nil && cfg.Provider.SupportsLabels() && !cfg.LabelsAsFolders
+	syncMod, err := f.deps.NewSync(migrationsync.Config{
+		Provider:         cfg.Provider,
+		FolderMap:        cfg.FolderMap,
+		LabelsAsFolders:  cfg.LabelsAsFolders,
+		LabelsAsKeywords: labelsAsKeywords,
+		StatePath:        cfg.StatePath,
+		ContactsMode:     cfg.ContactsMode,
+		BatchSize:        cfg.BatchSize,
+		SourceUser:       cfg.SourceUser,
+		DestUser:         cfg.DestUser,
+		VCFFile:          cfg.VCFFile,
+		ICSFile:          cfg.ICSFile,
+		SourceIMAP:       srcAdapters.IMAP,
+		DestIMAP:         destAdapters.IMAP,
+		SourceCalDAV:     srcAdapters.CalDAV,
+		DestCalDAV:       destAdapters.CalDAV,
+		SourceCardDAV:    srcAdapters.CardDAV,
+		DestCardDAV:      destAdapters.CardDAV,
+		Progress:         f.deps.NewProgress(),
+	})
 	if err != nil {
-		return fmt.Errorf("failed to load migration state: %w", err)
-	}
-
-	folderMapper := mailmigrate.NewFolderMapperFromProvider(cfg.Provider, cfg.FolderMap)
-	folderMapper.LabelsAsFolders = cfg.LabelsAsFolders
-	imapSync := f.deps.NewIMAPSync(sourceIMAP, destIMAP, state, folderMapper, cfg.StatePath)
-	imapSync.SetBatchSize(cfg.BatchSize)
-
-	var calSync *mailmigrate.CalDAVSync
-	if destCalDAV != nil && (sourceCalDAV != nil || cfg.ICSFile != "") {
-		calSync = mailmigrate.NewCalDAVSync(sourceCalDAV, destCalDAV, state, cfg.StatePath)
-	}
-	var cardSync *mailmigrate.CardDAVSync
-	if destCardDAV != nil && (sourceCardDAV != nil || cfg.VCFFile != "") {
-		cardSync = mailmigrate.NewCardDAVSync(sourceCardDAV, destCardDAV, state, cfg.StatePath)
-		cardSync.MergeMode = cfg.ContactsMode
+		return fmt.Errorf("failed to initialize migration sync: %w", err)
 	}
 
 	ui.Line("")
 	ui.Section("Migration Preview (Dry-Run)")
-	dryRunResult, err := f.runDryRun(ctx, cfg, imapSync, calSync, cardSync)
+	dryRunResult, err := f.runDryRun(ctx, syncMod)
 	if err != nil {
 		return fmt.Errorf("dry-run failed: %w", err)
 	}
@@ -194,10 +202,10 @@ func (f *Flow) Run(ctx context.Context, cfg *MigrationConfig) error {
 		return nil
 	}
 
-	return f.runApplyPhase(ctx, cfg, imapSync, calSync, cardSync, dryRunResult)
+	return f.runApplyPhase(ctx, cfg, syncMod, dryRunResult)
 }
 
-func (f *Flow) runApplyPhase(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Module, calSync *mailmigrate.CalDAVSync, cardSync *mailmigrate.CardDAVSync, dryRunResult *DryRunResult) error {
+func (f *Flow) runApplyPhase(ctx context.Context, cfg *MigrationConfig, syncMod migrationsync.Module, dryRunResult *DryRunResult) error {
 	ui := f.deps.UI
 	proceed, err := ui.Confirm(fmt.Sprintf("Migrate %d messages, %d events, %d contacts?", dryRunResult.TotalMessages, dryRunResult.TotalCalEvents, dryRunResult.TotalContacts), false)
 	if err != nil || !proceed {
@@ -206,7 +214,7 @@ func (f *Flow) runApplyPhase(ctx context.Context, cfg *MigrationConfig, imapSync
 	}
 	ui.Line("")
 	ui.Section("Executing Migration")
-	migrationResult, err := f.runMigration(ctx, cfg, imapSync, calSync, cardSync, dryRunResult.TotalFolders)
+	migrationResult, err := f.runMigration(ctx, syncMod)
 	if err != nil {
 		return fmt.Errorf("migration failed: %w", err)
 	}

@@ -75,37 +75,3 @@ func ReloadServices(services []ServiceConfig) error {
 func (r *ServiceReloader) ReloadServices() error {
 	return ReloadServices(r.services)
 }
-
-// GenerateSystemdPathUnit generates a systemd .path unit for certificate monitoring.
-// The .path unit watches certificate files and triggers a reload service when they change.
-//
-// Example output:
-// [Unit]
-// Description=Watch certificate files for changes
-//
-// [Path]
-// PathChanged=/etc/letsencrypt/live/example.com/fullchain.pem
-// PathChanged=/etc/letsencrypt/live/example.com/privkey.pem
-// Unit=reload-services.service
-//
-// [Install]
-// WantedBy=multi-user.target
-func GenerateSystemdPathUnit(certPaths []string, reloadService string) string {
-	var builder strings.Builder
-
-	builder.WriteString("[Unit]\n")
-	builder.WriteString("Description=Watch certificate files for changes\n")
-	builder.WriteString("\n")
-	builder.WriteString("[Path]\n")
-
-	for _, path := range certPaths {
-		builder.WriteString(fmt.Sprintf("PathChanged=%s\n", path))
-	}
-
-	builder.WriteString(fmt.Sprintf("Unit=%s\n", reloadService))
-	builder.WriteString("\n")
-	builder.WriteString("[Install]\n")
-	builder.WriteString("WantedBy=multi-user.target\n")
-
-	return builder.String()
-}

@@ -7,6 +7,7 @@ package route53
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -17,11 +18,8 @@ import (
 	"github.com/darkpipe/darkpipe/dns/provider"
 )
 
-// Compile-time interface checks
-var (
-	_ provider.DNSProvider = (*Client)(nil)
-	_ provider.ZoneClient  = (*Client)(nil)
-)
+// Compile-time interface check
+var _ provider.ZoneClient = (*Client)(nil)
 
 // Register the Route53 provider on package import
 func init() {
@@ -33,7 +31,7 @@ func init() {
 	})
 }
 
-// Client implements ZoneClient and DNSProvider for AWS Route53.
+// Client implements ZoneClient for AWS Route53.
 type Client struct {
 	client *route53.Client
 	domain string
@@ -61,11 +59,18 @@ func NewZoneClient(ctx context.Context, domain string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newZoneClientWithClient(ctx, c.client, domain)
+}
+
+func newZoneClientWithClient(ctx context.Context, client *route53.Client, domain string) (*Client, error) {
+	c := &Client{
+		client: client,
+		domain: domain,
+	}
 	zoneID, err := c.GetZoneID(ctx, domain)
 	if err != nil {
 		return nil, err
 	}
-	c.domain = domain
 	c.zoneID = zoneID
 	return c, nil
 }
@@ -98,11 +103,11 @@ func (c *Client) Capabilities() provider.Capabilities {
 	}
 }
 
-func (c *Client) resolveZoneID(ctx context.Context, name string) (string, error) {
-	if c.zoneID != "" {
-		return c.zoneID, nil
+func (c *Client) requireZoneID() (string, error) {
+	if c.zoneID == "" {
+		return "", fmt.Errorf("route53 client is not bound to a zone; use NewZoneClient")
 	}
-	return c.GetZoneID(ctx, extractDomain(name))
+	return c.zoneID, nil
 }
 
 // GetZoneID retrieves the hosted zone ID for a given domain.
@@ -136,14 +141,11 @@ func (c *Client) GetZoneID(ctx context.Context, domain string) (string, error) {
 	return zoneID, nil
 }
 
-// CreateRecord creates a new DNS record in the bound zone.
-func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
-	zoneID, err := c.resolveZoneID(ctx, rec.Name)
+func (c *Client) changeRecord(ctx context.Context, action types.ChangeAction, rec provider.Record, opName string) error {
+	zoneID, err := c.requireZoneID()
 	if err != nil {
 		return err
 	}
-
-	action := types.ChangeActionCreate
 
 	// Build record name (Route53 requires FQDN with trailing dot)
 	recordName := rec.Name
@@ -151,10 +153,6 @@ func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
 		recordName += "."
 	}
 
-	// Build resource record
-	resourceRecord := buildResourceRecord(rec)
-
-	// Create change batch
 	changeBatch := &types.ChangeBatch{
 		Changes: []types.Change{
 			{
@@ -163,72 +161,38 @@ func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
 					Name:            aws.String(recordName),
 					Type:            types.RRType(rec.Type),
 					TTL:             aws.Int64(int64(rec.TTL)),
-					ResourceRecords: resourceRecord,
+					ResourceRecords: buildResourceRecord(rec),
 				},
 			},
 		},
 	}
 
-	// Execute change
 	_, err = c.client.ChangeResourceRecordSets(ctx, &route53.ChangeResourceRecordSetsInput{
 		HostedZoneId: aws.String(zoneID),
 		ChangeBatch:  changeBatch,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to create DNS record: %w", err)
+		return fmt.Errorf("failed to %s DNS record: %w", opName, err)
 	}
 
 	return nil
+}
+
+// CreateRecord creates a new DNS record in the bound zone.
+func (c *Client) CreateRecord(ctx context.Context, rec provider.Record) error {
+	return c.changeRecord(ctx, types.ChangeActionCreate, rec, "create")
 }
 
 // UpdateRecord updates an existing DNS record using UPSERT.
 // Route53 doesn't use record IDs - it identifies records by name+type.
 func (c *Client) UpdateRecord(ctx context.Context, recordID string, rec provider.Record) error {
 	// Note: recordID is ignored in Route53 - we use name+type for identification
-	zoneID, err := c.resolveZoneID(ctx, rec.Name)
-	if err != nil {
-		return err
-	}
-
-	// Build record name (Route53 requires FQDN with trailing dot)
-	recordName := rec.Name
-	if !strings.HasSuffix(recordName, ".") {
-		recordName += "."
-	}
-
-	// Build resource record
-	resourceRecord := buildResourceRecord(rec)
-
-	// Create change batch with UPSERT action
-	changeBatch := &types.ChangeBatch{
-		Changes: []types.Change{
-			{
-				Action: types.ChangeActionUpsert,
-				ResourceRecordSet: &types.ResourceRecordSet{
-					Name:            aws.String(recordName),
-					Type:            types.RRType(rec.Type),
-					TTL:             aws.Int64(int64(rec.TTL)),
-					ResourceRecords: resourceRecord,
-				},
-			},
-		},
-	}
-
-	// Execute change
-	_, err = c.client.ChangeResourceRecordSets(ctx, &route53.ChangeResourceRecordSetsInput{
-		HostedZoneId: aws.String(zoneID),
-		ChangeBatch:  changeBatch,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to update DNS record: %w", err)
-	}
-
-	return nil
+	return c.changeRecord(ctx, types.ChangeActionUpsert, rec, "update")
 }
 
 // ListRecords lists DNS records matching the filter.
 func (c *Client) ListRecords(ctx context.Context, filter provider.RecordFilter) ([]provider.Record, error) {
-	zoneID, err := c.resolveZoneID(ctx, filter.Name)
+	zoneID, err := c.requireZoneID()
 	if err != nil {
 		return nil, err
 	}
@@ -250,19 +214,26 @@ func (c *Client) ListRecords(ctx context.Context, filter provider.RecordFilter) 
 		}
 
 		// Apply name filter
-		recordName := strings.TrimSuffix(*rrset.Name, ".")
+		recordName := strings.TrimSuffix(aws.ToString(rrset.Name), ".")
 		if filter.Name != "" && recordName != filter.Name {
 			continue
 		}
 
+		var ttl int
+		if rrset.TTL != nil {
+			ttl = int(*rrset.TTL)
+		}
+
 		// Convert resource records
 		for _, rr := range rrset.ResourceRecords {
+			content, priority := parseRecordValue(aws.ToString(rr.Value), string(rrset.Type))
 			rec := provider.Record{
-				ID:      recordName + ":" + string(rrset.Type), // Composite ID
-				Type:    string(rrset.Type),
-				Name:    recordName,
-				Content: extractContent(*rr.Value, string(rrset.Type)),
-				TTL:     int(*rrset.TTL),
+				ID:       recordName + ":" + string(rrset.Type), // Composite ID
+				Type:     string(rrset.Type),
+				Name:     recordName,
+				Content:  content,
+				TTL:      ttl,
+				Priority: priority,
 			}
 
 			records = append(records, rec)
@@ -307,38 +278,28 @@ func buildResourceRecord(rec provider.Record) []types.ResourceRecord {
 	}
 }
 
-// extractContent extracts the content from a Route53 value.
-// Removes extra quotes from TXT records and priority from MX records.
-func extractContent(value string, recordType string) string {
-	// Remove extra quotes from TXT records
+// parseRecordValue extracts content and optional MX priority from a Route53 value.
+func parseRecordValue(value string, recordType string) (string, *int) {
 	if recordType == "TXT" {
-		value = strings.Trim(value, "\"")
+		return strings.Trim(value, "\""), nil
 	}
 
-	// Extract hostname from MX records (remove priority)
 	if recordType == "MX" {
 		parts := strings.Fields(value)
 		if len(parts) >= 2 {
-			return parts[1]
+			if p, err := strconv.Atoi(parts[0]); err == nil {
+				return parts[1], &p
+			}
+			return parts[1], nil
 		}
 	}
 
-	return value
+	return value, nil
 }
 
-// extractDomain extracts the base domain from a record name.
-// For "@" or "example.com", returns "example.com".
-// For "www.example.com", returns "example.com".
-func extractDomain(name string) string {
-	if name == "@" || !strings.Contains(name, ".") {
-		return name
-	}
-
-	// Split by dots and take last two parts (domain.tld)
-	parts := strings.Split(name, ".")
-	if len(parts) >= 2 {
-		return strings.Join(parts[len(parts)-2:], ".")
-	}
-
-	return name
+// extractContent extracts the content from a Route53 value.
+// Removes extra quotes from TXT records and priority from MX records.
+func extractContent(value string, recordType string) string {
+	content, _ := parseRecordValue(value, recordType)
+	return content
 }

@@ -100,6 +100,13 @@ func stalwartService(cfg *config.Config) *ComposeService {
 		Volumes: []string{
 			"mail-data:/var/lib/stalwart",
 		},
+		// Stalwart looks up the rspamd milter once at startup; wait for rspamd
+		// to be healthy before starting so spam filtering and DKIM are active.
+		DependsOn: ComposeDependsOn{
+			Conditions: map[string]ComposeDependsOnCondition{
+				"rspamd": {Condition: "service_healthy"},
+			},
+		},
 		Secrets:  []string{"admin_password"},
 		Networks: []string{"darkpipe"},
 		Deploy: &ComposeDeploy{
@@ -143,6 +150,7 @@ func maddyService(cfg *config.Config) *ComposeService {
 		},
 		Volumes: []string{
 			"./maddy/maddy.conf:/etc/maddy-defaults/maddy.conf:ro",
+			"./maddy/aliases:/etc/maddy-defaults/aliases:ro",
 			"./maddy/setup-users.sh:/data/setup-users.sh:ro",
 			"mail-data:/data",
 			"profile-data:/etc/darkpipe-app-passwords:ro",
@@ -198,6 +206,7 @@ func postfixDovecotService(cfg *config.Config) *ComposeService {
 			"MAIL_HOSTNAME":       "mail." + cfg.MailDomain,
 			"ADMIN_EMAIL":         cfg.AdminEmail,
 			"ADMIN_PASSWORD_FILE": "/run/secrets/admin_password",
+			"VIRTUAL_DOMAINS":     "${VIRTUAL_DOMAINS:-" + cfg.MailDomain + "}",
 		},
 		Volumes: []string{
 			"./postfix-dovecot/postfix/vmailbox:/etc/darkpipe-config/vmailbox:ro",
@@ -205,6 +214,7 @@ func postfixDovecotService(cfg *config.Config) *ComposeService {
 			"./postfix-dovecot/dovecot/users:/etc/darkpipe-config/dovecot-users:ro",
 			"mail-data:/var/mail/vhosts",
 			"mail-config:/etc/postfix-dovecot",
+			"profile-data:/etc/darkpipe-app-passwords:ro",
 		},
 		Secrets:  []string{"admin_password"},
 		Networks: []string{"darkpipe"},
@@ -242,6 +252,7 @@ func roundcubeService(cfg *config.Config) *ComposeService {
 		Environment: map[string]string{
 			"ROUNDCUBEMAIL_DB_TYPE":             "sqlite",
 			"ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE": "25M",
+			"ROUNDCUBEMAIL_DES_KEY":             "${ROUNDCUBEMAIL_DES_KEY:-CHANGE_THIS_24CHAR_KEY!!}",
 		},
 		Volumes: []string{
 			"./webmail/roundcube/config.inc.php:/var/roundcube/config/config.inc.php:ro",
@@ -371,9 +382,15 @@ func rspamdService() *ComposeService {
 		CapDrop:       []string{"ALL"},
 		ReadOnly:      true,
 		Tmpfs:         []string{"/tmp", "/run"},
-		Ports:         []string{"11334:11334"},
+		Ports: []string{"127.0.0.1:11334:11334"},
 		Environment: map[string]string{
-			"DKIM_SELECTOR": "${DKIM_SELECTOR:-darkpipe}",
+			"DKIM_SELECTOR":              "${DKIM_SELECTOR:-darkpipe}",
+			"RSPAMD_CONTROLLER_PASSWORD": "${RSPAMD_CONTROLLER_PASSWORD:-}",
+		},
+		Command: []string{
+			"/bin/sh",
+			"-c",
+			`printf "selector = \"%s\";\n" "${DKIM_SELECTOR:-darkpipe}" > /tmp/dkim_selector.inc && if [ -n "$$RSPAMD_CONTROLLER_PASSWORD" ]; then pw_hash=$$(rspamadm pw -q -p "$$RSPAMD_CONTROLLER_PASSWORD" 2>/dev/null || printf "%s" "$$RSPAMD_CONTROLLER_PASSWORD"); printf "password = \"%s\";\nenable_password = \"%s\";\n" "$$pw_hash" "$$pw_hash" > /tmp/worker-controller.inc; else rm -f /tmp/worker-controller.inc; fi && exec /usr/bin/rspamd -f`,
 		},
 		Volumes: []string{
 			"./spam-filter/rspamd/local.d:/etc/rspamd/local.d:ro",
@@ -381,7 +398,7 @@ func rspamdService() *ComposeService {
 			"rspamd-data:/var/lib/rspamd",
 			"./spam-filter/rspamd/dkim-keys:/var/lib/rspamd/dkim:ro",
 		},
-		DependsOn: []string{"redis"},
+		DependsOn: ComposeDependsOn{Services: []string{"redis"}},
 		Networks:  []string{"darkpipe"},
 		Deploy: &ComposeDeploy{
 			Resources: &ComposeResources{
@@ -451,6 +468,8 @@ func caddyService(cfg *config.Config) *ComposeService {
 			"WEBMAIL_DOMAINS":      "mail." + cfg.MailDomain,
 			"AUTOCONFIG_DOMAINS":   "autoconfig." + cfg.MailDomain,
 			"AUTODISCOVER_DOMAINS": "autodiscover." + cfg.MailDomain,
+			"ADMIN_USER":           "${ADMIN_USER:-admin}",
+			"ADMIN_PASSWORD_HASH":  "${ADMIN_PASSWORD_HASH:-}",
 		},
 		Volumes: []string{
 			"./caddy/Caddyfile:/etc/caddy/Caddyfile:ro",
@@ -491,25 +510,29 @@ func profileServerService(cfg *config.Config) *ComposeService {
 			"PROFILE_SERVER_PORT":     "8090",
 			"MAIL_DOMAIN":             cfg.MailDomain,
 			"MAIL_HOSTNAME":           "mail." + cfg.MailDomain,
+			"PUBLIC_BASE_URL":         "${PUBLIC_BASE_URL:-}",
+			"WEBMAIL_DOMAIN":          "${WEBMAIL_DOMAIN:-}",
 			"MAIL_SERVER_TYPE":        cfg.MailServer,
+			"MAIL_SERVER_HOST":        "${MAIL_SERVER_HOST:-" + cfg.MailServer + "}",
 			"CALDAV_URL":              "${CALDAV_URL:-}",
 			"CARDDAV_URL":             "${CARDDAV_URL:-}",
 			"ADMIN_USER":              cfg.AdminEmail,
-			"ADMIN_PASSWORD_FILE":     "/run/secrets/admin_password",
+			"ADMIN_PASSWORD":          "${ADMIN_PASSWORD:-changeme}",
 			"STALWART_ADMIN_USER":     cfg.AdminEmail,
 			"STALWART_ADMIN_PASSWORD": "${ADMIN_PASSWORD:-changeme}",
 			"MONITOR_ALERT_EMAIL":     "${MONITOR_ALERT_EMAIL:-}",
 			"MONITOR_WEBHOOK_URL":     "${MONITOR_WEBHOOK_URL:-}",
 			"MONITOR_HEALTHCHECK_URL": "${MONITOR_HEALTHCHECK_URL:-}",
 			"MONITOR_CLI_ALERT_PATH":  "/data/monitoring/cli-alerts.json",
-			"MONITOR_LOG_PATH":        "/var/log/mail.log",
+			"MONITOR_LOG_PATH":        "${MONITOR_LOG_PATH:-/var/log/mail/mail.log}",
 			"MONITOR_CERT_PATHS":      "${MONITOR_CERT_PATHS:-}",
 		},
 		Volumes: []string{
 			"profile-data:/data",
 			"monitoring-data:/data/monitoring",
+			"mail-logs:/var/log/mail:ro",
+			"mail-config:/etc/ssl/mail:ro",
 		},
-		Secrets:  []string{"admin_password"},
 		Networks: []string{"darkpipe"},
 		Deploy: &ComposeDeploy{
 			Resources: &ComposeResources{

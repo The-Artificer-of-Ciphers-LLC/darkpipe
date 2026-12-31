@@ -166,25 +166,3 @@ func isPermanentError(output []byte) bool {
 
 	return false
 }
-
-// RenewIfNeeded combines certificate checking and renewal.
-// Checks if renewal is needed, and if so, attempts renewal with retry.
-func RenewIfNeeded(watcher *CertWatcher, certPath string, config RotatorConfig) (renewed bool, err error) {
-	// Check certificate status
-	info, err := watcher.CheckCert(certPath)
-	if err != nil {
-		return false, fmt.Errorf("failed to check certificate: %w", err)
-	}
-
-	// If renewal not needed, return early
-	if !info.ShouldRenew {
-		return false, nil
-	}
-
-	// Attempt renewal
-	if err := RenewWithRetry(config); err != nil {
-		return false, fmt.Errorf("renewal failed after retries: %w", err)
-	}
-
-	return true, nil
-}

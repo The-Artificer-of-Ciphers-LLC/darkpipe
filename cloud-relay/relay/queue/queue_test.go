@@ -118,23 +118,24 @@ func TestDedup(t *testing.T) {
 
 func TestFallbackMessageID(t *testing.T) {
 	tempDir := t.TempDir()
+	snapshotPath := filepath.Join(tempDir, "snapshot.json")
 	cfg := QueueConfig{
 		KeyPath:      filepath.Join(tempDir, "identity"),
 		MaxRAMBytes:  10 * 1024 * 1024,
 		MaxMessages:  100,
 		TTLHours:     24,
-		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
+		SnapshotPath: snapshotPath,
 	}
 
-	q, err := NewMessageQueue(cfg)
+	ctx := context.Background()
+	q, err := Open(ctx, cfg)
 	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		t.Fatalf("Open() error: %v", err)
 	}
 	defer q.Close()
 
 	// Message without Message-ID header
 	msgData := []byte("Subject: Test\r\n\r\nBody without Message-ID")
-	ctx := context.Background()
 
 	if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader(msgData)); err != nil {
 		t.Fatalf("Enqueue() error: %v", err)
@@ -145,19 +146,15 @@ func TestFallbackMessageID(t *testing.T) {
 		t.Errorf("Queue length = %d, want 1", q.Len())
 	}
 
-	// Check that the message ID is a fallback (contains "fallback-")
-	q.mu.RLock()
-	foundFallback := false
-	for id := range q.messages {
-		if bytes.Contains([]byte(id), []byte("fallback-")) {
-			foundFallback = true
-			break
-		}
+	if err := q.Snapshot(); err != nil {
+		t.Fatalf("Snapshot() error: %v", err)
 	}
-	q.mu.RUnlock()
-
-	if !foundFallback {
-		t.Error("Expected fallback Message-ID to be generated")
+	snapBytes, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		t.Fatalf("ReadFile(snapshot) error: %v", err)
+	}
+	if !strings.Contains(string(snapBytes), "fallback-") {
+		t.Error("Expected fallback Message-ID in queue snapshot")
 	}
 }
 
@@ -196,34 +193,31 @@ func TestQueueFull(t *testing.T) {
 
 func TestPurgeExpired(t *testing.T) {
 	tempDir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	cfg := QueueConfig{
 		KeyPath:      filepath.Join(tempDir, "identity"),
 		MaxRAMBytes:  10 * 1024 * 1024,
 		MaxMessages:  100,
 		TTLHours:     1, // 1 hour TTL
 		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
+		Clock:        func() time.Time { return now },
 	}
 
-	q, err := NewMessageQueue(cfg)
+	ctx := context.Background()
+	q, err := Open(ctx, cfg)
 	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		t.Fatalf("Open() error: %v", err)
 	}
 	defer q.Close()
 
-	ctx := context.Background()
-
-	// Enqueue a message
+	// Enqueue a message at T0
 	msgData := []byte("Message-ID: <old@example.com>\r\n\r\nOld message")
 	if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader(msgData)); err != nil {
 		t.Fatalf("Enqueue() error: %v", err)
 	}
 
-	// Manually set the message's enqueue time to 2 hours ago
-	q.mu.Lock()
-	for _, msg := range q.messages {
-		msg.EnqueuedAt = time.Now().Add(-2 * time.Hour)
-	}
-	q.mu.Unlock()
+	// Advance clock by 2 hours
+	now = now.Add(2 * time.Hour)
 
 	// Purge expired messages
 	purged := q.PurgeExpired(ctx)
@@ -325,14 +319,7 @@ func TestQueueRAMTracking(t *testing.T) {
 	}
 
 	// Dequeue one message
-	q.mu.RLock()
-	var firstID string
-	if len(q.order) > 0 {
-		firstID = q.order[0]
-	}
-	q.mu.RUnlock()
-
-	if _, _, err := q.Dequeue(ctx, firstID); err != nil {
+	if _, _, err := q.Dequeue(ctx, "<msg0@example.com>"); err != nil {
 		t.Fatalf("Dequeue() error: %v", err)
 	}
 
@@ -480,49 +467,36 @@ func TestSnapshot_CreatesMissingDir(t *testing.T) {
 func TestPurgeExpired_OverflowAndRAM(t *testing.T) {
 	tempDir := t.TempDir()
 	store := newMockObjectStore()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	cfg := QueueConfig{
 		KeyPath:      filepath.Join(tempDir, "identity"),
 		MaxRAMBytes:  10 * 1024 * 1024,
-		MaxMessages:  100,
+		MaxMessages:  1, // First message spills to overflow when second is enqueued
 		TTLHours:     1,
 		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
 		Overflow:     store,
-	}
-
-	q, err := NewMessageQueue(cfg)
-	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		Clock:        func() time.Time { return now },
 	}
 
 	ctx := context.Background()
-	ramMsg := []byte("Message-ID: <ram-expired@example.com>\r\n\r\nRAM body")
-	if err := q.Enqueue(ctx, "a@example.com", []string{"b@example.com"}, bytes.NewReader(ramMsg)); err != nil {
-		t.Fatalf("Enqueue(ram) error: %v", err)
+	q, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
 	}
+	defer q.Close()
 
 	overflowPayload := []byte("Message-ID: <overflow-expired@example.com>\r\n\r\nOverflow body")
 	if err := q.Enqueue(ctx, "a@example.com", []string{"b@example.com"}, bytes.NewReader(overflowPayload)); err != nil {
 		t.Fatalf("Enqueue(overflow) error: %v", err)
 	}
 
-	// Move second message to overflow and backdate both
-	q.mu.Lock()
-	ovMsg := q.messages["<overflow-expired@example.com>"]
-	ovKey, err := store.Upload(ctx, ovMsg.ID, ovMsg.EncryptedData)
-	if err != nil {
-		q.mu.Unlock()
-		t.Fatalf("store.Upload() error: %v", err)
+	ramMsg := []byte("Message-ID: <ram-expired@example.com>\r\n\r\nRAM body")
+	if err := q.Enqueue(ctx, "a@example.com", []string{"b@example.com"}, bytes.NewReader(ramMsg)); err != nil {
+		t.Fatalf("Enqueue(ram) error: %v", err)
 	}
-	ovMsg.InOverflow = true
-	ovMsg.OverflowKey = ovKey
-	ovMsg.EncryptedData = nil
-	q.currentRAMBytes -= ovMsg.Size
 
-	expiredAt := time.Now().Add(-2 * time.Hour)
-	for _, m := range q.messages {
-		m.EnqueuedAt = expiredAt
-	}
-	q.mu.Unlock()
+	ovKey := sanitizeMessageIDToKey("<overflow-expired@example.com>")
+	now = now.Add(2 * time.Hour)
 
 	purged := q.PurgeExpired(ctx)
 	if purged != 2 {
@@ -538,20 +512,23 @@ func TestPurgeExpired_OverflowAndRAM(t *testing.T) {
 
 func TestDequeue_CorruptedMessageRemoved(t *testing.T) {
 	tempDir := t.TempDir()
+	store := newMockObjectStore()
 	cfg := QueueConfig{
 		KeyPath:      filepath.Join(tempDir, "identity"),
 		MaxRAMBytes:  10 * 1024 * 1024,
-		MaxMessages:  100,
+		MaxMessages:  1,
 		TTLHours:     24,
 		SnapshotPath: filepath.Join(tempDir, "snapshot.json"),
-	}
-
-	q, err := NewMessageQueue(cfg)
-	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		Overflow:     store,
 	}
 
 	ctx := context.Background()
+	q, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer q.Close()
+
 	if err := q.Enqueue(ctx, "a@example.com", []string{"b@example.com"}, bytes.NewReader([]byte("Message-ID: <bad@example.com>\r\n\r\nBad"))); err != nil {
 		t.Fatalf("Enqueue(bad) error: %v", err)
 	}
@@ -559,10 +536,11 @@ func TestDequeue_CorruptedMessageRemoved(t *testing.T) {
 		t.Fatalf("Enqueue(good) error: %v", err)
 	}
 
-	// Corrupt the first message
-	q.mu.Lock()
-	q.messages["<bad@example.com>"].EncryptedData[0] ^= 0xFF
-	q.mu.Unlock()
+	// Corrupt the overflowed first message in the ObjectStore
+	badKey := sanitizeMessageIDToKey("<bad@example.com>")
+	store.mu.Lock()
+	store.objects[badKey][len(store.objects[badKey])-1] ^= 0xFF
+	store.mu.Unlock()
 
 	_, _, err = q.Dequeue(ctx, "<bad@example.com>")
 	if !errors.Is(err, ErrCorruptedMessage) {
@@ -593,18 +571,18 @@ func TestRestore_OverflowMessages(t *testing.T) {
 	cfg := QueueConfig{
 		KeyPath:      keyPath,
 		MaxRAMBytes:  10 * 1024 * 1024,
-		MaxMessages:  100,
+		MaxMessages:  1,
 		TTLHours:     24,
 		SnapshotPath: snapshotPath,
 		Overflow:     store,
 	}
 
-	q1, err := NewMessageQueue(cfg)
+	ctx := context.Background()
+	q1, err := Open(ctx, cfg)
 	if err != nil {
-		t.Fatalf("NewMessageQueue(1) error: %v", err)
+		t.Fatalf("Open(1) error: %v", err)
 	}
 
-	ctx := context.Background()
 	if err := q1.Enqueue(ctx, "a@example.com", []string{"b@example.com"}, bytes.NewReader([]byte("Message-ID: <ov@example.com>\r\n\r\nOverflowBody"))); err != nil {
 		t.Fatalf("Enqueue(ov) error: %v", err)
 	}
@@ -612,31 +590,16 @@ func TestRestore_OverflowMessages(t *testing.T) {
 		t.Fatalf("Enqueue(ram) error: %v", err)
 	}
 
-	q1.mu.Lock()
-	ovMsg := q1.messages["<ov@example.com>"]
-	ovKey, err := store.Upload(ctx, ovMsg.ID, ovMsg.EncryptedData)
-	if err != nil {
-		q1.mu.Unlock()
-		t.Fatalf("store.Upload() error: %v", err)
-	}
-	ovMsg.InOverflow = true
-	ovMsg.OverflowKey = ovKey
-	ovMsg.EncryptedData = nil
-	q1.currentRAMBytes -= ovMsg.Size
-	q1.mu.Unlock()
-
 	if err := q1.Close(); err != nil {
 		t.Fatalf("q1.Close() error: %v", err)
 	}
 
-	// Restore into a new queue instance
-	q2, err := NewMessageQueue(cfg)
+	// Open automatically restores snapshot + reconciles S3 overflow
+	q2, err := Open(ctx, cfg)
 	if err != nil {
-		t.Fatalf("NewMessageQueue(2) error: %v", err)
+		t.Fatalf("Open(2) error: %v", err)
 	}
-	if err := q2.Restore(); err != nil {
-		t.Fatalf("q2.Restore() error: %v", err)
-	}
+	defer q2.Close()
 
 	if q2.Len() != 1 {
 		t.Fatalf("q2.Len() = %d, want 1 (only overflow message)", q2.Len())
@@ -656,24 +619,27 @@ func TestRestore_OverflowMessages(t *testing.T) {
 
 func TestNewMessageQueue_DefaultMaxRAM(t *testing.T) {
 	tempDir := t.TempDir()
-	q, err := NewMessageQueue(QueueConfig{
+	q, err := Open(context.Background(), QueueConfig{
 		KeyPath: filepath.Join(tempDir, "identity"),
 	})
 	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		t.Fatalf("Open() error: %v", err)
 	}
 	defer q.Close()
 
-	const want = int64(64 * 1024 * 1024)
-	if q.maxRAMBytes != want {
-		t.Errorf("default maxRAMBytes = %d, want %d (64 MiB)", q.maxRAMBytes, want)
+	if err := q.Enqueue(context.Background(), "a@example.com", []string{"b@example.com"}, bytes.NewReader([]byte("Message-ID: <default@example.com>\r\n\r\nBody"))); err != nil {
+		t.Fatalf("Enqueue() error: %v", err)
+	}
+	if q.Len() != 1 || q.RAMUsage() == 0 {
+		t.Errorf("unexpected state with default config: len=%d ram=%d", q.Len(), q.RAMUsage())
 	}
 }
 
 func TestEnqueue_MaxMessagesSpillsToOverflow(t *testing.T) {
 	tempDir := t.TempDir()
 	store := newMockObjectStore()
-	q, err := NewMessageQueue(QueueConfig{
+	ctx := context.Background()
+	q, err := Open(ctx, QueueConfig{
 		KeyPath:      filepath.Join(tempDir, "identity"),
 		MaxRAMBytes:  10 * 1024 * 1024,
 		MaxMessages:  2,
@@ -682,11 +648,10 @@ func TestEnqueue_MaxMessagesSpillsToOverflow(t *testing.T) {
 		Overflow:     store,
 	})
 	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		t.Fatalf("Open() error: %v", err)
 	}
 	defer q.Close()
 
-	ctx := context.Background()
 	ids := []string{"<m1@example.com>", "<m2@example.com>", "<m3@example.com>", "<m4@example.com>", "<m5@example.com>"}
 	for _, id := range ids {
 		body := []byte("Message-ID: " + id + "\r\n\r\nBody for " + id)
@@ -697,9 +662,6 @@ func TestEnqueue_MaxMessagesSpillsToOverflow(t *testing.T) {
 
 	if q.Len() != 5 {
 		t.Fatalf("Len() = %d, want 5", q.Len())
-	}
-	if q.currentInMemoryCount != 2 {
-		t.Fatalf("currentInMemoryCount = %d, want 2", q.currentInMemoryCount)
 	}
 	if len(store.objects) != 3 {
 		t.Fatalf("len(store.objects) = %d, want 3 spilled to S3", len(store.objects))
@@ -714,15 +676,16 @@ func TestEnqueue_MaxMessagesSpillsToOverflow(t *testing.T) {
 			t.Errorf("unexpected dequeued message for %s: id=%s", id, msg.ID)
 		}
 	}
-	if q.Len() != 0 || q.currentInMemoryCount != 0 || q.RAMUsage() != 0 {
-		t.Errorf("queue not empty after draining: len=%d inMem=%d ram=%d", q.Len(), q.currentInMemoryCount, q.RAMUsage())
+	if q.Len() != 0 || q.RAMUsage() != 0 {
+		t.Errorf("queue not empty after draining: len=%d ram=%d", q.Len(), q.RAMUsage())
 	}
 }
 
 func TestEnqueue_SingleMessageExceedsMaxRAMGoesToOverflow(t *testing.T) {
 	tempDir := t.TempDir()
 	store := newMockObjectStore()
-	q, err := NewMessageQueue(QueueConfig{
+	ctx := context.Background()
+	q, err := Open(ctx, QueueConfig{
 		KeyPath:      filepath.Join(tempDir, "identity"),
 		MaxRAMBytes:  512,
 		MaxMessages:  2,
@@ -731,11 +694,10 @@ func TestEnqueue_SingleMessageExceedsMaxRAMGoesToOverflow(t *testing.T) {
 		Overflow:     store,
 	})
 	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		t.Fatalf("Open() error: %v", err)
 	}
 	defer q.Close()
 
-	ctx := context.Background()
 	largeBody := append([]byte("Message-ID: <oversized@example.com>\r\n\r\n"), bytes.Repeat([]byte("A"), 2048)...)
 	if err := q.Enqueue(ctx, "sender@example.com", []string{"rcpt@example.com"}, bytes.NewReader(largeBody)); err != nil {
 		t.Fatalf("Enqueue(oversized) error: %v", err)
@@ -744,8 +706,8 @@ func TestEnqueue_SingleMessageExceedsMaxRAMGoesToOverflow(t *testing.T) {
 	if q.Len() != 1 {
 		t.Fatalf("Len() = %d, want 1", q.Len())
 	}
-	if q.currentInMemoryCount != 0 || q.RAMUsage() != 0 {
-		t.Fatalf("expected 0 in-memory count and RAM, got count=%d ram=%d", q.currentInMemoryCount, q.RAMUsage())
+	if q.RAMUsage() != 0 {
+		t.Fatalf("expected 0 RAM usage, got ram=%d", q.RAMUsage())
 	}
 	if len(store.objects) != 1 {
 		t.Fatalf("len(store.objects) = %d, want 1", len(store.objects))
@@ -865,20 +827,18 @@ func TestRestoreContext_DropsStaleSnapshotEntriesAndDoesNotTruncate(t *testing.T
 		t.Fatalf("store.Delete() error: %v", err)
 	}
 
-	// Restore into q2 with MaxMessages=2 -> should recover m2, m3, m4 (3 > MaxMessages=2) and drop stale m1
-	q2, err := NewMessageQueue(cfg)
+	// Open automatically restores snapshot + reconciles S3 -> should recover m2, m3, m4 (3 > MaxMessages=2) and drop stale m1
+	q2, err := Open(ctx, cfg)
 	if err != nil {
-		t.Fatalf("NewMessageQueue(2) error: %v", err)
+		t.Fatalf("Open(2) error: %v", err)
 	}
-	if err := q2.RestoreContext(ctx); err != nil {
-		t.Fatalf("q2.RestoreContext() error: %v", err)
-	}
+	defer q2.Close()
 
 	if q2.Len() != 3 {
 		t.Fatalf("q2.Len() = %d, want 3 (stale m1 dropped, remaining 3 not truncated at MaxMessages=2)", q2.Len())
 	}
-	if q2.currentInMemoryCount != 0 {
-		t.Errorf("q2.currentInMemoryCount = %d, want 0", q2.currentInMemoryCount)
+	if q2.RAMUsage() != 0 {
+		t.Errorf("q2.RAMUsage() = %d, want 0", q2.RAMUsage())
 	}
 }
 
@@ -1005,33 +965,24 @@ func TestRestoreContext_RecoversOrphanedDPQ1ObjectsAndCleansExpiredOrCorrupted(t
 		t.Fatalf("store.Upload(corrupt) error: %v", err)
 	}
 
-	// No snapshot.json exists (unclean crash)
-	q, err := NewMessageQueue(QueueConfig{
+	// No snapshot.json exists (unclean crash); Open automatically restores & reconciles
+	q, err := Open(ctx, QueueConfig{
 		KeyPath:      keyPath,
 		MaxRAMBytes:  10 * 1024 * 1024,
 		MaxMessages:  100,
 		TTLHours:     1,
 		SnapshotPath: snapshotPath,
 		Overflow:     store,
+		Clock:        func() time.Time { return now },
 	})
 	if err != nil {
-		t.Fatalf("NewMessageQueue() error: %v", err)
+		t.Fatalf("Open() error: %v", err)
 	}
 	defer q.Close()
-
-	if err := q.RestoreContext(ctx); err != nil {
-		t.Fatalf("RestoreContext() error: %v", err)
-	}
 
 	// Should recover the 2 valid orphans in FIFO order (older first)
 	if q.Len() != 2 {
 		t.Fatalf("Len() = %d, want 2", q.Len())
-	}
-	q.mu.RLock()
-	orderCopy := append([]string(nil), q.order...)
-	q.mu.RUnlock()
-	if orderCopy[0] != "<orphan-older@example.com>" || orderCopy[1] != "<orphan-newer@example.com>" {
-		t.Fatalf("unexpected FIFO order: %v", orderCopy)
 	}
 
 	// Expired and corrupted orphans should be deleted from S3
@@ -1047,11 +998,18 @@ func TestRestoreContext_RecoversOrphanedDPQ1ObjectsAndCleansExpiredOrCorrupted(t
 		t.Errorf("expected reconciled snapshot.json to be written: %v", err)
 	}
 
-	// Deliver both recovered orphans
-	mock := &mockDeliver{}
-	q.processQueue(ctx, mock.deliver)
-	if mock.getCallCount() != 2 {
-		t.Errorf("Forward called %d times, want 2", mock.getCallCount())
+	// Deliver both recovered orphans and verify FIFO order (older first)
+	var deliveredOrder []string
+	q.processQueue(ctx, func(ctx context.Context, from string, to []string, body []byte) error {
+		id, err := extractMessageID(body)
+		if err != nil {
+			return err
+		}
+		deliveredOrder = append(deliveredOrder, id)
+		return nil
+	})
+	if len(deliveredOrder) != 2 || deliveredOrder[0] != "<orphan-older@example.com>" || deliveredOrder[1] != "<orphan-newer@example.com>" {
+		t.Errorf("delivered FIFO order = %v, want [<orphan-older@example.com> <orphan-newer@example.com>]", deliveredOrder)
 	}
 	if q.Len() != 0 {
 		t.Errorf("Len() = %d after delivery, want 0", q.Len())

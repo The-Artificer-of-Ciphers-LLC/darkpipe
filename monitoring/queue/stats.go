@@ -5,6 +5,9 @@
 package queue
 
 import (
+	"errors"
+	"fmt"
+	"os/exec"
 	"time"
 )
 
@@ -28,14 +31,32 @@ type QueueSnapshot struct {
 }
 
 // GetDetailedQueue returns a complete queue snapshot with all message details.
-func GetDetailedQueue() (*QueueSnapshot, error) {
-	return GetDetailedQueueWithExecutor(defaultExecutor)
+func (c *Collector) GetDetailedQueue() (*QueueSnapshot, error) {
+	if !isPostfixServer(c.mailServerType) {
+		return &QueueSnapshot{
+			QueueStats: QueueStats{
+				Timestamp: time.Now(),
+				Note:      fmt.Sprintf("queue monitoring not applicable for %s", c.mailServerType),
+			},
+			Messages: []QueueMessage{},
+		}, nil
+	}
+	return GetDetailedQueueWithExecutor(c.executor)
 }
 
 // GetDetailedQueueWithExecutor returns a queue snapshot using the provided executor.
 func GetDetailedQueueWithExecutor(executor PostqueueExecutor) (*QueueSnapshot, error) {
 	output, err := executor.Execute()
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return &QueueSnapshot{
+				QueueStats: QueueStats{
+					Timestamp: time.Now(),
+					Note:      "postqueue binary not available",
+				},
+				Messages: []QueueMessage{},
+			}, nil
+		}
 		// Handle empty queue
 		if len(output) == 0 {
 			return &QueueSnapshot{

@@ -123,6 +123,41 @@ func (c *CardDAVSync) SyncAddressBook(ctx context.Context, sourcePath, destPath 
 		return nil, fmt.Errorf("query source address book: %w", err)
 	}
 
+	cards := make([]vcard.Card, len(sourceObjects))
+	for i := range sourceObjects {
+		cards[i] = sourceObjects[i].Card
+	}
+
+	var onProgress func(current, total int)
+	if c.OnProgress != nil {
+		onProgress = func(current, total int) {
+			c.OnProgress(sourcePath, current, total)
+		}
+	}
+
+	counts := upsertContacts(ctx, c.Dest, destPath, cards, c.State, c.MergeMode, onProgress)
+	result.Created = counts.created
+	result.Merged = counts.merged
+	result.Skipped = counts.skipped
+	result.Errors = counts.errors
+
+	return result, nil
+}
+
+type contactSyncCounts struct {
+	created int
+	merged  int
+	skipped int
+	errors  int
+}
+
+// upsertContacts merges and writes vCards into destPath using mergeMode ("append", "overwrite", "skip").
+func upsertContacts(ctx context.Context, dest *carddav.Client, destPath string, cards []vcard.Card, state *MigrationState, mergeMode string, onProgress func(current, total int)) contactSyncCounts {
+	var counts contactSyncCounts
+	if mergeMode == "" {
+		mergeMode = "append"
+	}
+
 	// Query all contacts from destination (for merge detection)
 	destQuery := carddav.AddressBookQuery{
 		DataRequest: carddav.AddressDataRequest{
@@ -130,7 +165,7 @@ func (c *CardDAVSync) SyncAddressBook(ctx context.Context, sourcePath, destPath 
 		},
 	}
 
-	destObjects, err := c.Dest.QueryAddressBook(ctx, destPath, &destQuery)
+	destObjects, err := dest.QueryAddressBook(ctx, destPath, &destQuery)
 	if err != nil {
 		// If destination doesn't exist, assume empty
 		destObjects = nil
@@ -145,88 +180,87 @@ func (c *CardDAVSync) SyncAddressBook(ctx context.Context, sourcePath, destPath 
 		}
 	}
 
-	total := len(sourceObjects)
-	for i, sourceObj := range sourceObjects {
-		// Extract primary email
-		email := extractPrimaryEmail(sourceObj.Card)
+	total := len(cards)
+	for i, sourceCard := range cards {
+		email := extractPrimaryEmail(sourceCard)
 		if email == "" {
 			log.Printf("Warning: contact has no email, skipping")
-			result.Errors++
+			counts.errors++
 			continue
 		}
 
-		// Check if already migrated
-		if c.State.IsContactMigrated(email) {
-			result.Skipped++
-			if c.OnProgress != nil {
-				c.OnProgress(sourcePath, i+1, total)
+		if state != nil && state.IsContactMigrated(email) {
+			counts.skipped++
+			if onProgress != nil {
+				onProgress(i+1, total)
 			}
 			continue
 		}
 
-		// Check if contact exists in destination
 		destObj, exists := destByEmail[email]
-
 		var cardToWrite vcard.Card
 		var merged bool
 
 		if exists {
-			// Contact exists - apply merge logic
-			switch c.MergeMode {
+			switch mergeMode {
 			case "append":
-				// Fill empty fields from source, don't overwrite
-				mergedCard, _ := mergeContact(destObj.Card, sourceObj.Card)
+				mergedCard, _ := mergeContact(destObj.Card, sourceCard)
 				cardToWrite = mergedCard
 				merged = true
-
 			case "overwrite":
-				// Replace with source
-				cardToWrite = sourceObj.Card
-
+				cardToWrite = sourceCard
 			case "skip":
-				// Skip entirely
-				result.Skipped++
-				if c.OnProgress != nil {
-					c.OnProgress(sourcePath, i+1, total)
+				counts.skipped++
+				if onProgress != nil {
+					onProgress(i+1, total)
 				}
 				continue
+			default:
+				mergedCard, _ := mergeContact(destObj.Card, sourceCard)
+				cardToWrite = mergedCard
+				merged = true
 			}
 		} else {
-			// New contact
-			cardToWrite = sourceObj.Card
+			cardToWrite = sourceCard
 		}
 
-		// PUT contact to destination
 		contactPath := fmt.Sprintf("%s/%s.vcf", destPath, email)
-		_, err = c.Dest.PutAddressObject(ctx, contactPath, cardToWrite, nil)
-		if err != nil {
+		if _, err := dest.PutAddressObject(ctx, contactPath, cardToWrite, nil); err != nil {
 			log.Printf("Warning: failed to put contact %s: %v", email, err)
-			result.Errors++
+			counts.errors++
 			continue
 		}
 
-		// Mark as migrated
-		if err := c.State.MarkContactMigrated(email); err != nil {
-			log.Printf("Warning: failed to mark contact %s as migrated: %v", email, err)
+		if state != nil {
+			if err := state.MarkContactMigrated(email); err != nil {
+				log.Printf("Warning: failed to mark contact %s as migrated: %v", email, err)
+			}
 		}
 
 		if merged {
-			result.Merged++
+			counts.merged++
 		} else {
-			result.Created++
+			counts.created++
 		}
 
-		if c.OnProgress != nil {
-			c.OnProgress(sourcePath, i+1, total)
+		if onProgress != nil {
+			onProgress(i+1, total)
+		}
+
+		if state != nil && (i+1)%100 == 0 {
+			if err := state.Save(); err != nil {
+				log.Printf("Warning: failed to save state: %v", err)
+			}
 		}
 	}
 
-	// Save state after address book completion
-	if err := c.State.Save(); err != nil {
-		log.Printf("Warning: failed to save state: %v", err)
+	if state != nil {
+		if err := state.Save(); err != nil {
+			log.Printf("Warning: failed to save state: %v", err)
+		}
 	}
 
-	return result, nil
+	return counts
 }
 
 // SyncAll discovers and syncs all address books.

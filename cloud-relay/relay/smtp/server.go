@@ -6,6 +6,7 @@
 package smtp
 
 import (
+	"context"
 	"log"
 
 	"github.com/darkpipe/darkpipe/cloud-relay/relay/config"
@@ -15,13 +16,19 @@ import (
 
 // Backend implements smtp.Backend from emersion/go-smtp.
 type Backend struct {
+	ctx       context.Context
 	forwarder forward.Forwarder
 	debug     bool
 }
 
 // NewBackend creates a new SMTP backend.
-func NewBackend(forwarder forward.Forwarder, debug bool) *Backend {
+func NewBackend(forwarder forward.Forwarder, debug bool, ctx ...context.Context) *Backend {
+	baseCtx := context.Background()
+	if len(ctx) > 0 && ctx[0] != nil {
+		baseCtx = ctx[0]
+	}
 	return &Backend{
+		ctx:       baseCtx,
 		forwarder: forwarder,
 		debug:     debug,
 	}
@@ -30,14 +37,15 @@ func NewBackend(forwarder forward.Forwarder, debug bool) *Backend {
 // NewSession creates a new SMTP session.
 func (b *Backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
 	return &Session{
+		ctx:       b.ctx,
 		forwarder: b.forwarder,
 		debug:     b.debug,
 	}, nil
 }
 
 // NewServer creates a configured SMTP server.
-func NewServer(forwarder forward.Forwarder, cfg *config.Config) *smtp.Server {
-	backend := NewBackend(forwarder, cfg.RelayDebug)
+func NewServer(forwarder forward.Forwarder, cfg *config.Config, ctx ...context.Context) *smtp.Server {
+	backend := NewBackend(forwarder, cfg.RelayDebug, ctx...)
 
 	s := smtp.NewServer(backend)
 	s.Addr = cfg.ListenAddr

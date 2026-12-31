@@ -1,116 +1,120 @@
 // Copyright (C) 2026 The Artificer of Ciphers, LLC. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-
 package compose
 
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/config"
 	"gopkg.in/yaml.v3"
 )
 
-// Generate creates a docker-compose.yml file based on the configuration
-func Generate(cfg *config.Config, outputPath string) error {
-	compose := &ComposeFile{
-		Version:  "3.8",
-		Services: make(map[string]*ComposeService),
-		Networks: make(map[string]*ComposeNetwork),
-		Volumes:  make(map[string]*ComposeVolume),
-		Secrets:  make(map[string]*ComposeSecret),
+type serviceEntry struct {
+	name    string
+	service *ComposeService
+}
+
+// canonicalTopology returns the ordered list of services for cfg so that
+// service selection and volume registration share a single source of truth.
+func canonicalTopology(cfg *config.Config) []serviceEntry {
+	entries := []serviceEntry{
+		{name: "relay", service: cloudRelayService(cfg)},
 	}
 
-	// Always include cloud relay
-	compose.Services["relay"] = cloudRelayService(cfg)
-
-	// Add selected mail server
 	switch cfg.MailServer {
 	case "stalwart":
-		compose.Services["stalwart"] = stalwartService(cfg)
+		entries = append(entries, serviceEntry{name: "stalwart", service: stalwartService(cfg)})
 	case "maddy":
-		compose.Services["maddy"] = maddyService(cfg)
+		entries = append(entries, serviceEntry{name: "maddy", service: maddyService(cfg)})
 	case "postfix-dovecot":
-		compose.Services["postfix-dovecot"] = postfixDovecotService(cfg)
+		entries = append(entries, serviceEntry{name: "postfix-dovecot", service: postfixDovecotService(cfg)})
 	}
 
-	// Add webmail if selected
+	needsCaddy := false
 	switch cfg.Webmail {
 	case "roundcube":
-		compose.Services["roundcube"] = roundcubeService(cfg)
-		compose.Services["caddy"] = caddyService(cfg)
+		entries = append(entries, serviceEntry{name: "roundcube", service: roundcubeService(cfg)})
+		needsCaddy = true
 	case "snappymail":
-		compose.Services["snappymail"] = snappymailService(cfg)
-		compose.Services["caddy"] = caddyService(cfg)
+		entries = append(entries, serviceEntry{name: "snappymail", service: snappymailService(cfg)})
+		needsCaddy = true
 	}
 
-	// Add calendar if selected (and not builtin)
 	if cfg.Calendar == "radicale" {
-		compose.Services["radicale"] = radicaleService(cfg)
-		// Add Caddy if not already added
-		if cfg.Webmail == "none" {
-			compose.Services["caddy"] = caddyService(cfg)
+		entries = append(entries, serviceEntry{name: "radicale", service: radicaleService(cfg)})
+		needsCaddy = true
+	}
+
+	if needsCaddy {
+		entries = append(entries, serviceEntry{name: "caddy", service: caddyService(cfg)})
+	}
+
+	entries = append(entries,
+		serviceEntry{name: "rspamd", service: rspamdService()},
+		serviceEntry{name: "redis", service: redisService()},
+		serviceEntry{name: "profile-server", service: profileServerService(cfg)},
+	)
+
+	return entries
+}
+
+// buildComposeFile assembles the canonical ComposeFile for cfg.
+func buildComposeFile(cfg *config.Config) *ComposeFile {
+	cf := &ComposeFile{
+		Version:  "3.8",
+		Services: make(map[string]*ComposeService),
+		Networks: map[string]*ComposeNetwork{
+			"darkpipe": {Driver: "bridge"},
+		},
+		Volumes: make(map[string]*ComposeVolume),
+		Secrets: map[string]*ComposeSecret{
+			"admin_password":   {File: "./secrets/admin_password.txt"},
+			"dkim_private_key": {File: "./secrets/dkim_private_key.pem"},
+		},
+	}
+
+	for _, entry := range canonicalTopology(cfg) {
+		cf.Services[entry.name] = entry.service
+		for _, vol := range entry.service.Volumes {
+			if name := namedVolume(vol); name != "" {
+				cf.Volumes[name] = &ComposeVolume{Driver: "local"}
+			}
 		}
 	}
 
-	// Always include spam filtering and profile server services
-	compose.Services["rspamd"] = rspamdService()
-	compose.Services["redis"] = redisService()
-	compose.Services["profile-server"] = profileServerService(cfg)
+	return cf
+}
 
-	// Networks
-	compose.Networks["darkpipe"] = &ComposeNetwork{
-		Driver: "bridge",
+// namedVolume extracts the volume name from a Docker volume mount spec
+// ("name:/container/path[:opts]"), returning "" for bind mounts ("./...").
+func namedVolume(spec string) string {
+	src, _, ok := strings.Cut(spec, ":")
+	if !ok || src == "" || strings.HasPrefix(src, ".") || strings.HasPrefix(src, "/") {
+		return ""
 	}
+	return src
+}
 
-	// Volumes
-	compose.Volumes["postfix-queue"] = &ComposeVolume{Driver: "local"}
-	compose.Volumes["certbot-etc"] = &ComposeVolume{Driver: "local"}
-	compose.Volumes["queue-data"] = &ComposeVolume{Driver: "local"}
-	compose.Volumes["mail-data"] = &ComposeVolume{Driver: "local"}
-	compose.Volumes["rspamd-data"] = &ComposeVolume{Driver: "local"}
-	compose.Volumes["redis-data"] = &ComposeVolume{Driver: "local"}
-	compose.Volumes["profile-data"] = &ComposeVolume{Driver: "local"}
-	compose.Volumes["monitoring-data"] = &ComposeVolume{Driver: "local"}
-
-	if cfg.MailServer == "postfix-dovecot" {
-		compose.Volumes["mail-config"] = &ComposeVolume{Driver: "local"}
-	}
-
-	if cfg.Webmail == "roundcube" {
-		compose.Volumes["roundcube-data"] = &ComposeVolume{Driver: "local"}
-	}
-
-	if cfg.Webmail == "snappymail" {
-		compose.Volumes["snappymail-data"] = &ComposeVolume{Driver: "local"}
-	}
-
-	if cfg.Calendar == "radicale" {
-		compose.Volumes["radicale-data"] = &ComposeVolume{Driver: "local"}
-	}
-
-	if cfg.Webmail != "none" || cfg.Calendar == "radicale" {
-		compose.Volumes["caddy-data"] = &ComposeVolume{Driver: "local"}
-		compose.Volumes["caddy-config"] = &ComposeVolume{Driver: "local"}
-		compose.Volumes["caddy-logs"] = &ComposeVolume{Driver: "local"}
-	}
-
-	// Docker secrets
-	compose.Secrets["admin_password"] = &ComposeSecret{
-		File: "./secrets/admin_password.txt",
-	}
-	compose.Secrets["dkim_private_key"] = &ComposeSecret{
-		File: "./secrets/dkim_private_key.pem",
-	}
-
-	// Marshal to YAML
-	data, err := yaml.Marshal(compose)
+// Render marshals the docker-compose.yml content for cfg in memory.
+func Render(cfg *config.Config) ([]byte, error) {
+	cf := buildComposeFile(cfg)
+	data, err := yaml.Marshal(cf)
 	if err != nil {
-		return fmt.Errorf("failed to marshal compose file: %w", err)
+		return nil, fmt.Errorf("failed to marshal compose file: %w", err)
+	}
+	return data, nil
+}
+
+// Generate creates a docker-compose.yml file based on the configuration
+func Generate(cfg *config.Config, outputPath string) error {
+	data, err := Render(cfg)
+	if err != nil {
+		return err
 	}
 
-	// Write to file
 	if err := os.WriteFile(outputPath, data, 0644); err != nil {
 		return fmt.Errorf("failed to write compose file: %w", err)
 	}

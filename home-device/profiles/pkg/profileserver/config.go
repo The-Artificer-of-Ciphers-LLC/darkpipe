@@ -9,87 +9,69 @@ import (
 	"strings"
 	"time"
 
+	"github.com/darkpipe/darkpipe/monitoring/runtime"
 	"github.com/darkpipe/darkpipe/profiles/pkg/apppassword"
+	"github.com/darkpipe/darkpipe/profiles/pkg/provisioning"
 )
 
-// Config holds all configuration for the profile server and its monitoring loops.
+// Config holds all configuration for the profile server and its monitoring runtime.
 type Config struct {
-	Domain                string
-	Hostname              string
-	PublicBaseURL         string
-	CalDAVURL             string
-	CardDAVURL            string
-	CalDAVPort            int
-	CardDAVPort           int
-	AdminUser             string
-	AdminPass             string
-	Port                  string
-	MailServerType        string
-	MailServerHost        string
-	AppPasswordStorePath  string
-	Stalwart              apppassword.StalwartConfig
-	MonitorCertPaths      []string
-	MonitorHealthcheckURL string
-	MonitorLogPath        string
-	MonitorAlertEmail     string
-	MonitorAlertFrom      string
-	MonitorSMTPAddr       string
-	MonitorWebhookURL     string
-	MonitorCLIAlertPath   string
-	MonitorTunnel         bool
-	DebugLogging          bool
-	AlertInterval         time.Duration
+	Domain               string
+	Hostname             string
+	PublicBaseURL        string
+	CalDAVURL            string
+	CardDAVURL           string
+	CalDAVPort           int
+	CardDAVPort          int
+	AdminUser            string
+	AdminPass            string
+	Port                 string
+	MailServerType       string
+	MailServerHost       string
+	AppPasswordStorePath string
+	Stalwart             apppassword.StalwartConfig
+	DebugLogging         bool
+	AlertInterval        time.Duration
+	Monitor              runtime.Config
 }
 
 // LoadConfigFromEnv loads profile server configuration from environment variables.
 func LoadConfigFromEnv() Config {
 	mailServerType := getEnv("MAIL_SERVER_TYPE", "stalwart")
 	hostname := getEnv("MAIL_HOSTNAME", "mail.example.com")
-	publicBaseURL := normalizePublicBaseURL(os.Getenv("PUBLIC_BASE_URL"), os.Getenv("WEBMAIL_DOMAIN"))
-	calDAVURL := getEnv("CALDAV_URL", "")
-	cardDAVURL := getEnv("CARDDAV_URL", "")
+	publicBaseURL := provisioning.ResolvePublicBaseURL(os.Getenv("PUBLIC_BASE_URL"), os.Getenv("WEBMAIL_DOMAIN"))
+	calDAVURL, cardDAVURL := provisioning.ResolveDAVURLs(
+		mailServerType,
+		publicBaseURL,
+		hostname,
+		getEnv("CALDAV_URL", ""),
+		getEnv("CARDDAV_URL", ""),
+	)
+	mailServerHost := resolveMailServerHost(os.Getenv("MAIL_SERVER_HOST"), mailServerType)
 
-	if mailServerType == "stalwart" {
-		davBase := publicBaseURL
-		if davBase == "" && hostname != "" {
-			davBase = "https://" + hostname
-		}
-		if davBase != "" {
-			if calDAVURL == "" {
-				calDAVURL = davBase + "/dav/cal"
-			}
-			if cardDAVURL == "" {
-				cardDAVURL = davBase + "/dav/card"
-			}
-		}
-	}
+	monCfg := runtime.LoadConfigFromEnv()
+	monCfg.MailServerType = mailServerType
+	monCfg.MailServerHost = mailServerHost
+	monCfg.Hostname = hostname
 
 	return Config{
-		Domain:                getEnv("MAIL_DOMAIN", "example.com"),
-		Hostname:              hostname,
-		PublicBaseURL:         publicBaseURL,
-		CalDAVURL:             calDAVURL,
-		CardDAVURL:            cardDAVURL,
-		CalDAVPort:            getEnvInt("CALDAV_PORT", 443),
-		CardDAVPort:           getEnvInt("CARDDAV_PORT", 443),
-		AdminUser:             getEnv("ADMIN_USER", "admin"),
-		AdminPass:             getEnv("ADMIN_PASSWORD", ""),
-		Port:                  getEnv("PROFILE_SERVER_PORT", "8090"),
-		MailServerType:        mailServerType,
-		MailServerHost:        resolveMailServerHost(os.Getenv("MAIL_SERVER_HOST"), mailServerType),
-		AppPasswordStorePath:  getEnv("APP_PASSWORD_STORE_PATH", "/data/app-passwords.json"),
-		Stalwart:              apppassword.LoadStalwartConfigFromEnv(),
-		MonitorCertPaths:      splitEnvList(os.Getenv("MONITOR_CERT_PATHS")),
-		MonitorHealthcheckURL: os.Getenv("MONITOR_HEALTHCHECK_URL"),
-		MonitorLogPath:        getEnv("MONITOR_LOG_PATH", "/var/log/mail.log"),
-		MonitorAlertEmail:     os.Getenv("MONITOR_ALERT_EMAIL"),
-		MonitorAlertFrom:      getEnv("MONITOR_ALERT_FROM", "darkpipe@localhost"),
-		MonitorSMTPAddr:       getEnv("MONITOR_SMTP_ADDR", "localhost:25"),
-		MonitorWebhookURL:     os.Getenv("MONITOR_WEBHOOK_URL"),
-		MonitorCLIAlertPath:   getEnv("MONITOR_CLI_ALERT_PATH", "/data/monitoring/cli-alerts.json"),
-		MonitorTunnel:         isTunnelConfigured(),
-		DebugLogging:          strings.EqualFold(os.Getenv("PROFILE_DEBUG"), "true"),
-		AlertInterval:         5 * time.Minute,
+		Domain:               getEnv("MAIL_DOMAIN", "example.com"),
+		Hostname:             hostname,
+		PublicBaseURL:        publicBaseURL,
+		CalDAVURL:            calDAVURL,
+		CardDAVURL:           cardDAVURL,
+		CalDAVPort:           getEnvInt("CALDAV_PORT", 443),
+		CardDAVPort:          getEnvInt("CARDDAV_PORT", 443),
+		AdminUser:            getEnv("ADMIN_USER", "admin"),
+		AdminPass:            getEnv("ADMIN_PASSWORD", ""),
+		Port:                 getEnv("PROFILE_SERVER_PORT", "8090"),
+		MailServerType:       mailServerType,
+		MailServerHost:       mailServerHost,
+		AppPasswordStorePath: getEnv("APP_PASSWORD_STORE_PATH", "/data/app-passwords.json"),
+		Stalwart:             apppassword.LoadStalwartConfigFromEnv(),
+		DebugLogging:         strings.EqualFold(os.Getenv("PROFILE_DEBUG"), "true"),
+		AlertInterval:        monCfg.AlertInterval,
+		Monitor:              monCfg,
 	}
 }
 
@@ -107,19 +89,6 @@ func resolveMailServerHost(host, mailServerType string) string {
 	}
 }
 
-func isTunnelConfigured() bool {
-	return os.Getenv("WG_DEVICE_NAME") != "" ||
-		os.Getenv("MTLS_SERVER") != "" ||
-		os.Getenv("TRANSPORT_TYPE") != ""
-}
-
-func splitEnvList(value string) []string {
-	if value == "" {
-		return nil
-	}
-	return strings.Split(value, ",")
-}
-
 func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
@@ -134,19 +103,4 @@ func getEnvInt(key string, defaultValue int) int {
 		}
 	}
 	return defaultValue
-}
-
-func normalizePublicBaseURL(publicBaseURL, webmailDomain string) string {
-	raw := strings.TrimSpace(publicBaseURL)
-	if raw == "" {
-		raw = strings.TrimSpace(webmailDomain)
-	}
-	if raw == "" {
-		return ""
-	}
-	raw = strings.TrimRight(raw, "/")
-	if !strings.Contains(raw, "://") {
-		return "https://" + raw
-	}
-	return raw
 }

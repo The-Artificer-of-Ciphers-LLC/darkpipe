@@ -75,11 +75,11 @@ func (s *testIssuingStore) Issue(email, deviceName string) (*apppassword.AppPass
 	return &ap, secret, nil
 }
 
-func newTestModule(store *testAppPasswordStore, profileGen *mobileconfig.ProfileGenerator) (Module, qrcode.TokenStore) {
+func newTestModule(store *testAppPasswordStore, profileGen *mobileconfig.ProfileGenerator) (*DefaultModule, qrcode.TokenStore) {
 	return newTestModuleWithStore(store, profileGen)
 }
 
-func newTestModuleWithStore(store apppassword.Store, profileGen *mobileconfig.ProfileGenerator) (Module, qrcode.TokenStore) {
+func newTestModuleWithStore(store apppassword.Store, profileGen *mobileconfig.ProfileGenerator) (*DefaultModule, qrcode.TokenStore) {
 	tokens := qrcode.NewMemoryTokenStore()
 	module := New(profileGen, tokens, store, Config{
 		Domain:      "example.com",
@@ -88,7 +88,7 @@ func newTestModuleWithStore(store apppassword.Store, profileGen *mobileconfig.Pr
 		CardDAVURL:  "https://mail.example.com/carddav",
 		CalDAVPort:  443,
 		CardDAVPort: 443,
-	})
+	}).(*DefaultModule)
 	return module, tokens
 }
 
@@ -96,18 +96,18 @@ func TestConsumeSetupIntentGeneratesPasswordByDefaultAndConsumesToken(t *testing
 	store := &testAppPasswordStore{}
 	module, _ := newTestModule(store, &mobileconfig.ProfileGenerator{})
 
-	intent, err := module.IssueSetupIntent(SetupIntentInput{
+	intent, err := module.issueSetupIntent(setupIntentInput{
 		Email:      "test@example.com",
 		DeviceName: "Laptop",
 		Platform:   PlatformOther,
 	})
 	if err != nil {
-		t.Fatalf("IssueSetupIntent failed: %v", err)
+		t.Fatalf("issueSetupIntent failed: %v", err)
 	}
 
-	setup, err := module.ConsumeSetupIntent(ConsumeSetupInput{Token: intent.Token})
+	setup, err := module.consumeSetupIntent(consumeSetupInput{Token: intent.Token})
 	if err != nil {
-		t.Fatalf("ConsumeSetupIntent failed: %v", err)
+		t.Fatalf("consumeSetupIntent failed: %v", err)
 	}
 	if err := apppassword.ValidateAppPasswordFormat(setup.AppPassword); err != nil {
 		t.Fatalf("generated password failed format policy: %v", err)
@@ -122,7 +122,7 @@ func TestConsumeSetupIntentGeneratesPasswordByDefaultAndConsumesToken(t *testing
 		t.Fatalf("stored plaintext input = %q, want generated setup password", store.plainPasswords[0])
 	}
 
-	_, err = module.ConsumeSetupIntent(ConsumeSetupInput{Token: intent.Token})
+	_, err = module.consumeSetupIntent(consumeSetupInput{Token: intent.Token})
 	var usedErr ErrUsedToken
 	if !errors.As(err, &usedErr) {
 		t.Fatalf("second consume err = %T, want ErrUsedToken", err)
@@ -133,21 +133,21 @@ func TestConsumeSetupIntentAcceptsSuppliedPasswordAndConsumesToken(t *testing.T)
 	store := &testAppPasswordStore{}
 	module, _ := newTestModule(store, &mobileconfig.ProfileGenerator{})
 
-	intent, err := module.IssueSetupIntent(SetupIntentInput{
+	intent, err := module.issueSetupIntent(setupIntentInput{
 		Email:      "test@example.com",
 		DeviceName: "Tablet",
 		Platform:   PlatformAndroid,
 	})
 	if err != nil {
-		t.Fatalf("IssueSetupIntent failed: %v", err)
+		t.Fatalf("issueSetupIntent failed: %v", err)
 	}
 
-	setup, err := module.ConsumeSetupIntent(ConsumeSetupInput{
+	setup, err := module.consumeSetupIntent(consumeSetupInput{
 		Token:               intent.Token,
 		SuppliedAppPassword: "ABCD-EFGH-JKLM-NPQR",
 	})
 	if err != nil {
-		t.Fatalf("ConsumeSetupIntent failed: %v", err)
+		t.Fatalf("consumeSetupIntent failed: %v", err)
 	}
 	if setup.AppPassword != "ABCD-EFGH-JKLM-NPQR" {
 		t.Fatalf("AppPassword = %q, want supplied password", setup.AppPassword)
@@ -156,7 +156,7 @@ func TestConsumeSetupIntentAcceptsSuppliedPasswordAndConsumesToken(t *testing.T)
 		t.Fatalf("plainPasswords = %v, want supplied password recorded once", store.plainPasswords)
 	}
 
-	_, err = module.ConsumeSetupIntent(ConsumeSetupInput{Token: intent.Token})
+	_, err = module.consumeSetupIntent(consumeSetupInput{Token: intent.Token})
 	var usedErr ErrUsedToken
 	if !errors.As(err, &usedErr) {
 		t.Fatalf("second consume err = %T, want ErrUsedToken", err)
@@ -167,16 +167,16 @@ func TestConsumeSetupIntentRejectsInvalidSuppliedPasswordAndAllowsRetry(t *testi
 	store := &testAppPasswordStore{}
 	module, _ := newTestModule(store, &mobileconfig.ProfileGenerator{})
 
-	intent, err := module.IssueSetupIntent(SetupIntentInput{
+	intent, err := module.issueSetupIntent(setupIntentInput{
 		Email:      "test@example.com",
 		DeviceName: "Laptop",
 		Platform:   PlatformOther,
 	})
 	if err != nil {
-		t.Fatalf("IssueSetupIntent failed: %v", err)
+		t.Fatalf("issueSetupIntent failed: %v", err)
 	}
 
-	_, err = module.ConsumeSetupIntent(ConsumeSetupInput{
+	_, err = module.consumeSetupIntent(consumeSetupInput{
 		Token:               intent.Token,
 		SuppliedAppPassword: "not-valid",
 	})
@@ -188,12 +188,12 @@ func TestConsumeSetupIntentRejectsInvalidSuppliedPasswordAndAllowsRetry(t *testi
 		t.Fatalf("created passwords = %d, want 0", len(store.created))
 	}
 
-	setup, err := module.ConsumeSetupIntent(ConsumeSetupInput{
+	setup, err := module.consumeSetupIntent(consumeSetupInput{
 		Token:               intent.Token,
 		SuppliedAppPassword: "ABCD-EFGH-JKLM-NPQR",
 	})
 	if err != nil {
-		t.Fatalf("retry ConsumeSetupIntent failed: %v", err)
+		t.Fatalf("retry consumeSetupIntent failed: %v", err)
 	}
 	if setup.AppPassword != "ABCD-EFGH-JKLM-NPQR" {
 		t.Fatalf("retry AppPassword = %q, want supplied password", setup.AppPassword)
@@ -204,17 +204,17 @@ func TestConsumeSetupIntentRollsBackPasswordWhenArtifactGenerationFailsAndAllows
 	store := &testAppPasswordStore{}
 	module, _ := newTestModule(store, nil)
 
-	intent, err := module.IssueSetupIntent(SetupIntentInput{
+	intent, err := module.issueSetupIntent(setupIntentInput{
 		Email:      "test@example.com",
 		DeviceName: "Phone",
 		Platform:   PlatformIOS,
 	})
 	if err != nil {
-		t.Fatalf("IssueSetupIntent failed: %v", err)
+		t.Fatalf("issueSetupIntent failed: %v", err)
 	}
 
 	for attempt := 1; attempt <= 2; attempt++ {
-		_, err = module.ConsumeSetupIntent(ConsumeSetupInput{Token: intent.Token})
+		_, _, err = module.GenerateMobileConfigFromToken(intent.Token)
 		var genErr ErrGenerationFailure
 		if !errors.As(err, &genErr) {
 			t.Fatalf("attempt %d err = %T, want ErrGenerationFailure", attempt, err)
@@ -265,7 +265,7 @@ func TestConsumeSetupIntentMapsInvalidAndExpiredTokensWithoutProvisioning(t *tes
 			store := &testAppPasswordStore{}
 			module, tokens := newTestModule(store, &mobileconfig.ProfileGenerator{})
 
-			_, err := module.ConsumeSetupIntent(ConsumeSetupInput{Token: tt.token(t, tokens)})
+			_, _, err := module.GenerateMobileConfigFromToken(tt.token(t, tokens))
 			if !tt.wantErr(err) {
 				t.Fatalf("err = %T, want mapped token error", err)
 			}
@@ -301,12 +301,12 @@ func TestIssueOnboardingDefersIOSPasswordCreationUntilProfileDownload(t *testing
 		t.Fatalf("issued setup missing token/profile URL/QR data: %+v", issued)
 	}
 
-	consumed, err := module.ConsumeSetupIntent(ConsumeSetupInput{Token: issued.Token})
+	profileData, email, err := module.GenerateMobileConfigFromToken(issued.Token)
 	if err != nil {
-		t.Fatalf("ConsumeSetupIntent failed: %v", err)
+		t.Fatalf("GenerateMobileConfigFromToken failed: %v", err)
 	}
-	if consumed.AppPassword == "" {
-		t.Fatal("AppPassword after token consumption is empty")
+	if len(profileData) == 0 || email != "test@example.com" {
+		t.Fatalf("GenerateMobileConfigFromToken = (%d bytes, %q), want non-empty for test@example.com", len(profileData), email)
 	}
 	if len(store.created) != 1 {
 		t.Fatalf("created passwords = %d, want 1 after token consumption", len(store.created))
@@ -336,7 +336,7 @@ func TestIssueOnboardingConsumesNonAppleSetupImmediately(t *testing.T) {
 		t.Fatalf("plainPasswords = %v, want supplied password stored once", store.plainPasswords)
 	}
 
-	_, err = module.ConsumeSetupIntent(ConsumeSetupInput{Token: issued.Token})
+	_, _, err = module.GenerateMobileConfigFromToken(issued.Token)
 	var usedErr ErrUsedToken
 	if !errors.As(err, &usedErr) {
 		t.Fatalf("second consume err = %T, want ErrUsedToken", err)
@@ -397,12 +397,38 @@ func TestPublicBaseURLOverridesHostnameForQRAndAutoconfigURLs(t *testing.T) {
 		t.Fatalf("qrURL = %q, want prefix https://webmail.example.com/profile/download?token=", qrURL)
 	}
 
-	androidSetup, err := module.GeneratePlatformSetup(PlatformAndroid, "test@example.com", "ABCD-EFGH-JKLM-NPQR")
+	issued, err := module.IssueOnboarding(OnboardingIssueInput{
+		Email:               "test@example.com",
+		DeviceName:          "Android",
+		Platform:            PlatformAndroid,
+		SuppliedAppPassword: "ABCD-EFGH-JKLM-NPQR",
+	})
 	if err != nil {
-		t.Fatalf("GeneratePlatformSetup failed: %v", err)
+		t.Fatalf("IssueOnboarding failed: %v", err)
 	}
-	if !strings.HasPrefix(androidSetup.ProfileURL, "https://webmail.example.com/.well-known/autoconfig/mail/config-v1.1.xml") {
-		t.Fatalf("android ProfileURL = %q, want public base URL", androidSetup.ProfileURL)
+	if !strings.HasPrefix(issued.Setup.ProfileURL, "https://webmail.example.com/.well-known/autoconfig/mail/config-v1.1.xml") {
+		t.Fatalf("android ProfileURL = %q, want public base URL", issued.Setup.ProfileURL)
+	}
+}
+
+func TestGenerateQRURLUsesIntentPathForProfileDownload(t *testing.T) {
+	store := &testAppPasswordStore{}
+	module, _ := newTestModule(store, &mobileconfig.ProfileGenerator{})
+
+	qrURL, _, err := module.GenerateQRURL("qruser@example.com")
+	if err != nil {
+		t.Fatalf("GenerateQRURL failed: %v", err)
+	}
+	_, token, ok := strings.Cut(qrURL, "token=")
+	if !ok || token == "" {
+		t.Fatalf("qrURL = %q, missing token", qrURL)
+	}
+	data, email, err := module.GenerateMobileConfigFromToken(token)
+	if err != nil {
+		t.Fatalf("GenerateMobileConfigFromToken failed: %v", err)
+	}
+	if len(data) == 0 || email != "qruser@example.com" {
+		t.Fatalf("got (%d bytes, %q), want non-empty profile for qruser@example.com", len(data), email)
 	}
 }
 
@@ -410,20 +436,16 @@ func TestConsumeSetupIntentUsesServerIssuedSecret(t *testing.T) {
 	store := &testIssuingStore{}
 	module, _ := newTestModuleWithStore(store, &mobileconfig.ProfileGenerator{})
 
-	intent, err := module.IssueSetupIntent(SetupIntentInput{
+	issued, err := module.IssueOnboarding(OnboardingIssueInput{
 		Email:      "test@example.com",
 		DeviceName: "Laptop",
 		Platform:   PlatformOther,
 	})
 	if err != nil {
-		t.Fatalf("IssueSetupIntent failed: %v", err)
+		t.Fatalf("IssueOnboarding failed: %v", err)
 	}
-	setup, err := module.ConsumeSetupIntent(ConsumeSetupInput{Token: intent.Token})
-	if err != nil {
-		t.Fatalf("ConsumeSetupIntent failed: %v", err)
-	}
-	if len(store.issued) != 1 || setup.AppPassword != store.issued[0] {
-		t.Fatalf("AppPassword = %q, want the server-issued secret %v", setup.AppPassword, store.issued)
+	if len(store.issued) != 1 || issued.AppPassword != store.issued[0] {
+		t.Fatalf("AppPassword = %q, want the server-issued secret %v", issued.AppPassword, store.issued)
 	}
 	if store.created[0].Email != "test@example.com" || store.created[0].DeviceName != "Laptop" {
 		t.Fatalf("issued password = %+v, want email test@example.com and device Laptop", store.created[0])
@@ -434,15 +456,15 @@ func TestConsumeSetupIntentRollsBackServerIssuedSecretWhenArtifactGenerationFail
 	store := &testIssuingStore{}
 	module, _ := newTestModuleWithStore(store, nil)
 
-	intent, err := module.IssueSetupIntent(SetupIntentInput{
+	issued, err := module.IssueOnboarding(OnboardingIssueInput{
 		Email:      "test@example.com",
 		DeviceName: "Phone",
 		Platform:   PlatformIOS,
 	})
 	if err != nil {
-		t.Fatalf("IssueSetupIntent failed: %v", err)
+		t.Fatalf("IssueOnboarding failed: %v", err)
 	}
-	_, err = module.ConsumeSetupIntent(ConsumeSetupInput{Token: intent.Token})
+	_, _, err = module.GenerateMobileConfigFromToken(issued.Token)
 	var genErr ErrGenerationFailure
 	if !errors.As(err, &genErr) {
 		t.Fatalf("err = %T, want ErrGenerationFailure", err)
@@ -465,22 +487,6 @@ func TestSuppliedPasswordRejectedWhenServerIssuesSecrets(t *testing.T) {
 	var unsupported ErrSuppliedAppPasswordUnsupported
 	if !errors.As(err, &unsupported) || !unsupported.ServerIssued {
 		t.Fatalf("IssueOnboarding err = %#v, want ErrSuppliedAppPasswordUnsupported with ServerIssued", err)
-	}
-
-	intent, err := module.IssueSetupIntent(SetupIntentInput{
-		Email:      "test@example.com",
-		DeviceName: "Tablet",
-		Platform:   PlatformAndroid,
-	})
-	if err != nil {
-		t.Fatalf("IssueSetupIntent failed: %v", err)
-	}
-	_, err = module.ConsumeSetupIntent(ConsumeSetupInput{
-		Token:               intent.Token,
-		SuppliedAppPassword: "ABCD-EFGH-JKLM-NPQR",
-	})
-	if !errors.As(err, &unsupported) || !unsupported.ServerIssued {
-		t.Fatalf("ConsumeSetupIntent err = %#v, want ErrSuppliedAppPasswordUnsupported with ServerIssued", err)
 	}
 	if len(store.created) != 0 {
 		t.Fatalf("created passwords = %d, want 0", len(store.created))

@@ -65,28 +65,6 @@ type Resolver interface {
 	Resolve(ctx context.Context, domain string) (ZoneClient, error)
 }
 
-// DNSProvider defines the legacy interface for DNS provider implementations.
-// New code should prefer ZoneClient and Resolver.
-type DNSProvider interface {
-	// CreateRecord creates a new DNS record.
-	CreateRecord(ctx context.Context, rec Record) error
-
-	// UpdateRecord updates an existing DNS record by ID.
-	UpdateRecord(ctx context.Context, recordID string, rec Record) error
-
-	// ListRecords lists DNS records matching the provided filter.
-	ListRecords(ctx context.Context, filter RecordFilter) ([]Record, error)
-
-	// DeleteRecord deletes a DNS record by ID.
-	DeleteRecord(ctx context.Context, recordID string) error
-
-	// GetZoneID retrieves the zone ID for a given domain.
-	GetZoneID(ctx context.Context, domain string) (string, error)
-
-	// Name returns the provider name (e.g., "cloudflare", "route53", "unknown").
-	Name() string
-}
-
 // Record represents a DNS record.
 type Record struct {
 	ID       string  // Provider-specific record ID

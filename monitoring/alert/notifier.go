@@ -218,15 +218,14 @@ type CLIFileChannel struct {
 	filePath string
 }
 
+// DefaultCLIAlertPath is the default file path for CLI alert consumption.
+const DefaultCLIAlertPath = "/data/monitoring/cli-alerts.json"
+
 // NewCLIFileChannel creates a CLI file notification channel.
-// filePath can be provided directly or via MONITOR_CLI_ALERT_PATH env var.
-// Default: /data/monitoring/cli-alerts.json
+// Defaults to DefaultCLIAlertPath when filePath is empty.
 func NewCLIFileChannel(filePath string) *CLIFileChannel {
 	if filePath == "" {
-		filePath = os.Getenv("MONITOR_CLI_ALERT_PATH")
-	}
-	if filePath == "" {
-		filePath = "/data/monitoring/cli-alerts.json"
+		filePath = DefaultCLIAlertPath
 	}
 	return &CLIFileChannel{filePath: filePath}
 }
