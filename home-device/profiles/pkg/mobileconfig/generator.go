@@ -6,9 +6,8 @@ package mobileconfig
 
 import (
 	"fmt"
-	"net/url"
-	"strings"
 
+	"github.com/darkpipe/darkpipe/profiles/pkg/provisioning"
 	"github.com/google/uuid"
 	"github.com/micromdm/plist"
 )
@@ -34,6 +33,8 @@ func (g *ProfileGenerator) GenerateProfile(cfg ProfileConfig) ([]byte, error) {
 
 	payloads := []interface{}{}
 
+	mailSettings := provisioning.DefaultMailSettings(cfg.MailHostname)
+
 	// Email payload (always included)
 	emailPayload := EmailPayload{
 		EmailAccountDescription: fmt.Sprintf("%s Email", cfg.Domain),
@@ -41,15 +42,15 @@ func (g *ProfileGenerator) GenerateProfile(cfg ProfileConfig) ([]byte, error) {
 		EmailAccountType:        "EmailTypeIMAP",
 		EmailAddress:            cfg.Email,
 		IncomingMailServerAuthentication: "EmailAuthPassword",
-		IncomingMailServerHostName:       cfg.MailHostname,
-		IncomingMailServerPortNumber:     993,
-		IncomingMailServerUseSSL:         true,
+		IncomingMailServerHostName:       mailSettings.IMAP.Hostname,
+		IncomingMailServerPortNumber:     mailSettings.IMAP.Port,
+		IncomingMailServerUseSSL:         mailSettings.IMAP.UseSSL,
 		IncomingMailServerUsername:       cfg.Email,
 		IncomingPassword:                 cfg.AppPassword,
 		OutgoingMailServerAuthentication: "EmailAuthPassword",
-		OutgoingMailServerHostName:       cfg.MailHostname,
-		OutgoingMailServerPortNumber:     587,
-		OutgoingMailServerUseSSL:         false, // STARTTLS, not SSL
+		OutgoingMailServerHostName:       mailSettings.SMTP.Hostname,
+		OutgoingMailServerPortNumber:     mailSettings.SMTP.Port,
+		OutgoingMailServerUseSSL:         mailSettings.SMTP.UseSSL,
 		OutgoingMailServerUsername:       cfg.Email,
 		OutgoingPassword:                 cfg.AppPassword,
 		OutgoingPasswordSameAsIncomingPassword: true,
@@ -68,7 +69,7 @@ func (g *ProfileGenerator) GenerateProfile(cfg ProfileConfig) ([]byte, error) {
 
 	// CalDAV payload (optional)
 	if cfg.CalDAVURL != "" {
-		calDAVHost, calDAVUseSSL := resolveDAVTarget(cfg.CalDAVURL, cfg.MailHostname, cfg.CalDAVPort)
+		calDAVHost, calDAVUseSSL := provisioning.ResolveDAVTarget(cfg.CalDAVURL, cfg.MailHostname, cfg.CalDAVPort)
 		calDAVPayload := CalDAVPayload{
 			CalDAVAccountDescription: fmt.Sprintf("%s Calendar", cfg.Domain),
 			CalDAVHostName:           calDAVHost,
@@ -90,7 +91,7 @@ func (g *ProfileGenerator) GenerateProfile(cfg ProfileConfig) ([]byte, error) {
 
 	// CardDAV payload (optional)
 	if cfg.CardDAVURL != "" {
-		cardDAVHost, cardDAVUseSSL := resolveDAVTarget(cfg.CardDAVURL, cfg.MailHostname, cfg.CardDAVPort)
+		cardDAVHost, cardDAVUseSSL := provisioning.ResolveDAVTarget(cfg.CardDAVURL, cfg.MailHostname, cfg.CardDAVPort)
 		cardDAVPayload := CardDAVPayload{
 			CardDAVAccountDescription: fmt.Sprintf("%s Contacts", cfg.Domain),
 			CardDAVHostName:           cardDAVHost,
@@ -130,12 +131,4 @@ func (g *ProfileGenerator) GenerateProfile(cfg ProfileConfig) ([]byte, error) {
 	}
 
 	return data, nil
-}
-
-func resolveDAVTarget(rawURL, fallbackHost string, port int) (string, bool) {
-	if u, err := url.Parse(rawURL); err == nil && u.Hostname() != "" {
-		useSSL := port == 443 || strings.EqualFold(u.Scheme, "https")
-		return u.Hostname(), useSSL
-	}
-	return fallbackHost, port == 443
 }

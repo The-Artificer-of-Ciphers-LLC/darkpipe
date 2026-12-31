@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/darkpipe/darkpipe/internal/privacy"
-	"github.com/darkpipe/darkpipe/profiles/pkg/authpolicy"
 	"github.com/darkpipe/darkpipe/profiles/pkg/autoconfig"
 	"github.com/darkpipe/darkpipe/profiles/pkg/autodiscover"
 	"github.com/darkpipe/darkpipe/profiles/pkg/onboarding"
@@ -27,7 +26,7 @@ func logEmail(email string, debug bool) string {
 	return privacy.RedactEmail(email)
 }
 
-func verifyBasicAuth(w http.ResponseWriter, r *http.Request, auth authpolicy.Module, realm string, requireEmailUsername bool) (string, bool) {
+func verifyBasicAuth(w http.ResponseWriter, r *http.Request, auth authVerifier, realm string, requireEmailUsername bool) (string, bool) {
 	user, pass, ok := r.BasicAuth()
 	if !ok {
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Basic realm="%s"`, realm))
@@ -43,7 +42,7 @@ func verifyBasicAuth(w http.ResponseWriter, r *http.Request, auth authpolicy.Mod
 	return identity, true
 }
 
-func basicAuthMiddleware(auth authpolicy.Module, realm string, requireEmailUsername bool, next http.HandlerFunc) http.HandlerFunc {
+func basicAuthMiddleware(auth authVerifier, realm string, requireEmailUsername bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := verifyBasicAuth(w, r, auth, realm, requireEmailUsername); !ok {
 			return
@@ -55,7 +54,7 @@ func basicAuthMiddleware(auth authpolicy.Module, realm string, requireEmailUsern
 // ProfileHandler handles profile, autoconfig, autodiscover, health, and QR HTTP requests.
 type ProfileHandler struct {
 	Onboarding onboarding.Module
-	Auth       authpolicy.Module
+	Auth       authVerifier
 	Config     Config
 }
 
@@ -157,10 +156,6 @@ func (h *ProfileHandler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 
 // HandleQRGenerate handles GET /qr/generate?email=<email>.
 func (h *ProfileHandler) HandleQRGenerate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := verifyBasicAuth(w, r, h.Auth, "QR Generation", false); !ok {
-		return
-	}
-
 	email := r.URL.Query().Get("email")
 	if email == "" {
 		http.Error(w, "Missing email parameter", http.StatusBadRequest)
@@ -184,10 +179,6 @@ func (h *ProfileHandler) HandleQRGenerate(w http.ResponseWriter, r *http.Request
 
 // HandleQRImage handles GET /qr/image?email=<email>.
 func (h *ProfileHandler) HandleQRImage(w http.ResponseWriter, r *http.Request) {
-	if _, ok := verifyBasicAuth(w, r, h.Auth, "QR Generation", false); !ok {
-		return
-	}
-
 	email := r.URL.Query().Get("email")
 	if email == "" {
 		http.Error(w, "Missing email parameter", http.StatusBadRequest)

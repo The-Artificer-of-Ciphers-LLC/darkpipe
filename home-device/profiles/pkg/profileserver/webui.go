@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/darkpipe/darkpipe/profiles/pkg/apppassword"
-	"github.com/darkpipe/darkpipe/profiles/pkg/authpolicy"
 	"github.com/darkpipe/darkpipe/profiles/pkg/onboarding"
 	"github.com/darkpipe/darkpipe/profiles/pkg/qrcode"
 )
@@ -22,7 +21,7 @@ import (
 type WebUIHandler struct {
 	AppPassStore apppassword.Store
 	Onboarding   onboarding.Module
-	Auth         authpolicy.Module
+	Auth         authVerifier
 	Config       Config
 	templates    *template.Template
 }

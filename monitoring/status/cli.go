@@ -16,18 +16,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/darkpipe/darkpipe/monitoring/cert"
-	"github.com/darkpipe/darkpipe/monitoring/delivery"
-	"github.com/darkpipe/darkpipe/monitoring/health"
-	"github.com/darkpipe/darkpipe/monitoring/queue"
 	"github.com/fatih/color"
 )
 
 // StatusFetcher retrieves the current SystemStatus.
 type StatusFetcher func(ctx context.Context) (*SystemStatus, error)
 
-// RunStatusCommand implements the `darkpipe status` CLI command
-func RunStatusCommand(args []string) {
+// RunStatusCommandWithFetcher implements the `darkpipe status` CLI command using
+// a caller-supplied local StatusFetcher and CLI alert path.
+func RunStatusCommandWithFetcher(args []string, localFetcher StatusFetcher, alertPath string) {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	jsonOutput := fs.Bool("json", false, "Output JSON for scripting/Home Assistant integration")
 	watch := fs.Bool("watch", false, "Auto-refresh every N seconds")
@@ -36,50 +33,28 @@ func RunStatusCommand(args []string) {
 
 	fs.Parse(args)
 
-	fetcher := newStatusFetcher(*statusURL)
+	fetcher := newStatusFetcher(*statusURL, localFetcher)
 
 	if *watch {
-		runWatchMode(fetcher, *watchInterval, *jsonOutput)
+		runWatchMode(fetcher, *watchInterval, *jsonOutput, alertPath)
 	} else {
-		os.Exit(runOnce(fetcher, *jsonOutput))
+		os.Exit(runOnce(fetcher, *jsonOutput, alertPath))
 	}
 }
 
-func newStatusFetcher(rawURL string) StatusFetcher {
+func newStatusFetcher(rawURL string, localFetcher StatusFetcher) StatusFetcher {
 	if strings.TrimSpace(rawURL) != "" {
 		client := &http.Client{Timeout: 10 * time.Second}
 		return func(ctx context.Context) (*SystemStatus, error) {
 			return fetchStatusFromURL(ctx, client, rawURL)
 		}
 	}
-	aggregator := initializeAggregator()
-	return aggregator.GetStatus
-}
-
-func initializeAggregator() *StatusAggregator {
-	healthChecker := health.NewChecker()
-	healthChecker.RegisterCheck("postfix", health.CheckPostfix)
-	healthChecker.RegisterCheck("imap", health.CheckIMAP)
-
-	deliveryTracker := delivery.NewDeliveryTracker(0)
-	certPaths := splitEnvPaths(os.Getenv("MONITOR_CERT_PATHS"))
-	certWatcher := cert.NewCertWatcher(certPaths)
-
-	return NewStatusAggregator(healthChecker, queue.GetQueueStats, deliveryTracker, certWatcher)
-}
-
-func splitEnvPaths(val string) []string {
-	if strings.TrimSpace(val) == "" {
-		return nil
+	if localFetcher != nil {
+		return localFetcher
 	}
-	parts := strings.Split(val, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			out = append(out, trimmed)
-		}
+	return func(context.Context) (*SystemStatus, error) {
+		return nil, fmt.Errorf("status fetcher not configured")
 	}
-	return out
 }
 
 func fetchStatusFromURL(ctx context.Context, client *http.Client, rawURL string) (*SystemStatus, error) {
@@ -113,11 +88,15 @@ func fetchStatusFromURL(ctx context.Context, client *http.Client, rawURL string)
 	return &status, nil
 }
 
-func runOnce(fetcher StatusFetcher, jsonOutput bool) int {
-	return runStatusOnce(context.Background(), fetcher, jsonOutput, os.Stderr)
+func runOnce(fetcher StatusFetcher, jsonOutput bool, alertPath string) int {
+	return runStatusOnceWithAlertPath(context.Background(), fetcher, jsonOutput, alertPath, os.Stderr)
 }
 
 func runStatusOnce(ctx context.Context, fetcher StatusFetcher, jsonOutput bool, errOut io.Writer) int {
+	return runStatusOnceWithAlertPath(ctx, fetcher, jsonOutput, "", errOut)
+}
+
+func runStatusOnceWithAlertPath(ctx context.Context, fetcher StatusFetcher, jsonOutput bool, alertPath string, errOut io.Writer) int {
 	status, err := fetcher(ctx)
 	if err != nil {
 		fmt.Fprintf(errOut, "Error: %v\n", err)
@@ -130,7 +109,7 @@ func runStatusOnce(ctx context.Context, fetcher StatusFetcher, jsonOutput bool, 
 			return 1
 		}
 	} else {
-		DisplayStatus(status)
+		DisplayStatusWithAlertPath(status, alertPath)
 	}
 
 	return exitCodeForStatus(status)
@@ -143,7 +122,7 @@ func exitCodeForStatus(status *SystemStatus) int {
 	return 0
 }
 
-func runWatchMode(fetcher StatusFetcher, interval int, jsonOutput bool) {
+func runWatchMode(fetcher StatusFetcher, interval int, jsonOutput bool, alertPath string) {
 	if interval <= 0 {
 		interval = 5
 	}
@@ -152,7 +131,7 @@ func runWatchMode(fetcher StatusFetcher, interval int, jsonOutput bool) {
 
 	for {
 		clearTerminal()
-		runOnce(fetcher, jsonOutput)
+		runOnce(fetcher, jsonOutput, alertPath)
 		<-ticker.C
 	}
 }
@@ -161,8 +140,14 @@ func clearTerminal() {
 	fmt.Print("\033[H\033[2J")
 }
 
-// DisplayStatus outputs the system status in human-readable format
+// DisplayStatus outputs the system status in human-readable format.
 func DisplayStatus(status *SystemStatus) {
+	DisplayStatusWithAlertPath(status, "")
+}
+
+// DisplayStatusWithAlertPath outputs the system status in human-readable format
+// and checks for pending CLI alerts at alertPath.
+func DisplayStatusWithAlertPath(status *SystemStatus, alertPath string) {
 	green := color.New(color.FgGreen).SprintFunc()
 	yellow := color.New(color.FgYellow).SprintFunc()
 	red := color.New(color.FgRed).SprintFunc()
@@ -228,7 +213,7 @@ func DisplayStatus(status *SystemStatus) {
 	fmt.Println()
 
 	// Check for pending CLI alerts
-	checkCLIAlerts()
+	checkCLIAlerts(alertPath)
 }
 
 // DisplayStatusJSON outputs the system status as JSON
@@ -239,8 +224,10 @@ func DisplayStatusJSON(status *SystemStatus) error {
 }
 
 // checkCLIAlerts looks for pending alerts in the CLI alerts file
-func checkCLIAlerts() {
-	alertPath := os.Getenv("MONITOR_CLI_ALERT_PATH")
+func checkCLIAlerts(alertPath string) {
+	if alertPath == "" {
+		alertPath = os.Getenv("MONITOR_CLI_ALERT_PATH")
+	}
 	if alertPath == "" {
 		alertPath = "/data/monitoring/cli-alerts.json"
 	}

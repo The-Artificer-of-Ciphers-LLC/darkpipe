@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/mail"
 	"strings"
+
+	"github.com/darkpipe/darkpipe/profiles/pkg/provisioning"
 )
 
 type autodiscoverRequest struct {
@@ -98,6 +100,8 @@ func GenerateAutodiscover(email, mailHostname string) ([]byte, error) {
 		email = validEmail
 	}
 
+	mailSettings := provisioning.DefaultMailSettings(mailHostname)
+
 	doc := autodiscoverResponseDoc{
 		Xmlns: "http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006",
 		Response: autodiscoverRespElt{
@@ -108,8 +112,8 @@ func GenerateAutodiscover(email, mailHostname string) ([]byte, error) {
 				Protocols: []autodiscoverProtocolElt{
 					{
 						Type:           "IMAP",
-						Server:         mailHostname,
-						Port:           993,
+						Server:         mailSettings.IMAP.Hostname,
+						Port:           mailSettings.IMAP.Port,
 						DomainRequired: "off",
 						LoginName:      email,
 						SPA:            "off",
@@ -118,8 +122,8 @@ func GenerateAutodiscover(email, mailHostname string) ([]byte, error) {
 					},
 					{
 						Type:           "SMTP",
-						Server:         mailHostname,
-						Port:           587,
+						Server:         mailSettings.SMTP.Hostname,
+						Port:           mailSettings.SMTP.Port,
 						DomainRequired: "off",
 						LoginName:      email,
 						SPA:            "off",

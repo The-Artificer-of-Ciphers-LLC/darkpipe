@@ -56,12 +56,3 @@ type DeliveryStatus struct {
 	RecentEntries []LogEntry    `json:"recent_entries"`
 	Timestamp     time.Time     `json:"timestamp"`
 }
-
-// GetDeliveryStatus returns a complete delivery status snapshot.
-func GetDeliveryStatus(tracker *DeliveryTracker, recentCount int) *DeliveryStatus {
-	return &DeliveryStatus{
-		Stats:         tracker.GetStats(),
-		RecentEntries: tracker.GetRecent(recentCount),
-		Timestamp:     time.Now(),
-	}
-}

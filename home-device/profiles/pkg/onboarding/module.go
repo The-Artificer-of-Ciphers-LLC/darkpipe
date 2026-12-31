@@ -11,6 +11,7 @@ import (
 
 	"github.com/darkpipe/darkpipe/profiles/pkg/apppassword"
 	"github.com/darkpipe/darkpipe/profiles/pkg/mobileconfig"
+	"github.com/darkpipe/darkpipe/profiles/pkg/provisioning"
 	"github.com/darkpipe/darkpipe/profiles/pkg/qrcode"
 )
 
@@ -25,7 +26,6 @@ type Config struct {
 	CardDAVPort   int
 }
 
-// Module is the onboarding seam for profile and QR artifacts.
 type Platform string
 
 const (
@@ -55,20 +55,19 @@ type PlatformSetup struct {
 	TokenTTL      string
 }
 
-type SetupIntentInput struct {
+type setupIntentInput struct {
 	Email      string
 	DeviceName string
 	Platform   Platform
 }
 
-type SetupIntent struct {
+type setupIntent struct {
 	Token     string
-	URL       string
 	ExpiresAt time.Time
 	Platform  Platform
 }
 
-type ConsumeSetupInput struct {
+type consumeSetupInput struct {
 	Token               string
 	SuppliedAppPassword string
 }
@@ -92,7 +91,7 @@ type IssuedOnboarding struct {
 	Deferred    bool
 }
 
-type ConsumedSetup struct {
+type consumedSetup struct {
 	Email       string
 	AppPassword string
 	Platform    Platform
@@ -100,14 +99,12 @@ type ConsumedSetup struct {
 	ProfileData []byte
 }
 
+// Module is the onboarding seam for profile and QR artifacts.
 type Module interface {
 	IssueOnboarding(in OnboardingIssueInput) (*IssuedOnboarding, error)
-	IssueSetupIntent(in SetupIntentInput) (*SetupIntent, error)
-	ConsumeSetupIntent(in ConsumeSetupInput) (*ConsumedSetup, error)
 	GenerateMobileConfigFromToken(token string) ([]byte, string, error)
 	GenerateQRURL(email string) (string, time.Time, error)
 	GenerateQRPNG(email string, size int) ([]byte, error)
-	GeneratePlatformSetup(platform Platform, email, appPassword string) (*PlatformSetup, error)
 }
 
 type ErrUnauthorized struct{ Cause error }
@@ -193,7 +190,7 @@ func (m *DefaultModule) IssueOnboarding(in OnboardingIssueInput) (*IssuedOnboard
 		}
 	}
 
-	intent, err := m.IssueSetupIntent(SetupIntentInput{
+	intent, err := m.issueSetupIntent(setupIntentInput{
 		Email:      in.Email,
 		DeviceName: in.DeviceName,
 		Platform:   platform,
@@ -218,7 +215,7 @@ func (m *DefaultModule) IssueOnboarding(in OnboardingIssueInput) (*IssuedOnboard
 		}, nil
 	}
 
-	consumed, err := m.ConsumeSetupIntent(ConsumeSetupInput{
+	consumed, err := m.consumeSetupIntent(consumeSetupInput{
 		Token:               intent.Token,
 		SuppliedAppPassword: in.SuppliedAppPassword,
 	})
@@ -278,7 +275,7 @@ func (m *DefaultModule) createAppPassword(email, deviceName, supplied string, pl
 	return appPassword, plainPassword, nil
 }
 
-func (m *DefaultModule) IssueSetupIntent(in SetupIntentInput) (*SetupIntent, error) {
+func (m *DefaultModule) issueSetupIntent(in setupIntentInput) (*setupIntent, error) {
 	platform := in.Platform
 	if platform == "" {
 		platform = PlatformIOS
@@ -288,12 +285,11 @@ func (m *DefaultModule) IssueSetupIntent(in SetupIntentInput) (*SetupIntent, err
 	if err != nil {
 		return nil, ErrGenerationFailure{Cause: err}
 	}
-	url := fmt.Sprintf("%s/setup?token=%s", m.baseURL(), token)
-	return &SetupIntent{Token: token, URL: url, ExpiresAt: expiresAt, Platform: platform}, nil
+	return &setupIntent{Token: token, ExpiresAt: expiresAt, Platform: platform}, nil
 }
 
-func (m *DefaultModule) ConsumeSetupIntent(in ConsumeSetupInput) (*ConsumedSetup, error) {
-	var out *ConsumedSetup
+func (m *DefaultModule) consumeSetupIntent(in consumeSetupInput) (*consumedSetup, error) {
+	var out *consumedSetup
 	_, state, err := m.tokens.Consume(in.Token, func(intent qrcode.Token) error {
 		platform := Platform(intent.Platform)
 		if platform == "" {
@@ -315,7 +311,7 @@ func (m *DefaultModule) ConsumeSetupIntent(in ConsumeSetupInput) (*ConsumedSetup
 			return cause
 		}
 
-		setup, err := m.generatePlatformSetup(platform, intent.Email, plainPassword, false)
+		setup, err := m.generatePlatformSetup(platform, intent.Email, plainPassword)
 		if err != nil {
 			return rollback(err)
 		}
@@ -341,7 +337,7 @@ func (m *DefaultModule) ConsumeSetupIntent(in ConsumeSetupInput) (*ConsumedSetup
 			}
 		}
 
-		out = &ConsumedSetup{
+		out = &consumedSetup{
 			Email:       intent.Email,
 			AppPassword: plainPassword,
 			Platform:    platform,
@@ -368,7 +364,7 @@ func (m *DefaultModule) ConsumeSetupIntent(in ConsumeSetupInput) (*ConsumedSetup
 }
 
 func (m *DefaultModule) GenerateMobileConfigFromToken(token string) ([]byte, string, error) {
-	setup, err := m.ConsumeSetupIntent(ConsumeSetupInput{Token: token})
+	setup, err := m.consumeSetupIntent(consumeSetupInput{Token: token})
 	if err != nil {
 		return nil, "", err
 	}
@@ -379,13 +375,14 @@ func (m *DefaultModule) GenerateMobileConfigFromToken(token string) ([]byte, str
 }
 
 func (m *DefaultModule) GenerateQRURL(email string) (string, time.Time, error) {
-	expiresAt := m.now().Add(qrcode.DefaultTokenExpiry)
-	token, err := m.tokens.Create(email, expiresAt)
+	intent, err := m.issueSetupIntent(setupIntentInput{
+		Email:    email,
+		Platform: PlatformIOS,
+	})
 	if err != nil {
-		return "", time.Time{}, ErrGenerationFailure{Cause: err}
+		return "", time.Time{}, err
 	}
-	url := fmt.Sprintf("%s/profile/download?token=%s", m.baseURL(), token)
-	return url, expiresAt, nil
+	return m.profileDownloadURL(intent.Token), intent.ExpiresAt, nil
 }
 
 func (m *DefaultModule) GenerateQRPNG(email string, size int) ([]byte, error) {
@@ -400,15 +397,11 @@ func (m *DefaultModule) GenerateQRPNG(email string, size int) ([]byte, error) {
 	return png, nil
 }
 
-func (m *DefaultModule) GeneratePlatformSetup(platform Platform, email, appPassword string) (*PlatformSetup, error) {
-	return m.generatePlatformSetup(platform, email, appPassword, true)
-}
-
-func (m *DefaultModule) generateDeferredProfileSetup(intent *SetupIntent) (*PlatformSetup, error) {
+func (m *DefaultModule) generateDeferredProfileSetup(intent *setupIntent) (*PlatformSetup, error) {
 	if !usesDeferredProfileDownload(intent.Platform) {
 		return nil, ErrUnknownPlatform{Platform: string(intent.Platform)}
 	}
-	url := fmt.Sprintf("%s/profile/download?token=%s", m.baseURL(), intent.Token)
+	url := m.profileDownloadURL(intent.Token)
 	png, err := qrcode.GenerateQRCodePNG(url, 256)
 	if err != nil {
 		return nil, ErrGenerationFailure{Cause: err}
@@ -425,8 +418,8 @@ func (m *DefaultModule) generateDeferredProfileSetup(intent *SetupIntent) (*Plat
 	}, nil
 }
 
-func (m *DefaultModule) generatePlatformSetup(platform Platform, email, appPassword string, issueAppleToken bool) (*PlatformSetup, error) {
-	host := m.config.Hostname
+func (m *DefaultModule) generatePlatformSetup(platform Platform, email, appPassword string) (*PlatformSetup, error) {
+	mailSettings := provisioning.DefaultMailSettings(m.config.Hostname)
 	setup := &PlatformSetup{Platform: platform}
 
 	switch platform {
@@ -434,21 +427,6 @@ func (m *DefaultModule) generatePlatformSetup(platform Platform, email, appPassw
 		setup.Title = "iOS/macOS Setup"
 		setup.Steps = profileInstallSteps()
 		setup.DownloadLabel = "Download Profile (.mobileconfig)"
-		if issueAppleToken {
-			url, expiry, err := m.GenerateQRURL(email)
-			if err != nil {
-				return nil, err
-			}
-			png, err := qrcode.GenerateQRCodePNG(url, 256)
-			if err != nil {
-				return nil, ErrGenerationFailure{Cause: err}
-			}
-			setup.Steps = deferredProfileSteps()
-			setup.QRCodeData = base64.StdEncoding.EncodeToString(png)
-			setup.ProfileURL = url
-			setup.TokenExpiry = expiry.Format(time.RFC3339)
-			setup.TokenTTL = time.Until(expiry).Round(time.Second).String()
-		}
 
 	case PlatformAndroid:
 		autoconfigURL := fmt.Sprintf("%s/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=%s", m.baseURL(), email)
@@ -465,8 +443,8 @@ func (m *DefaultModule) generatePlatformSetup(platform Platform, email, appPassw
 			"Follow the app's configuration wizard",
 		}
 		setup.Fields = []InstructionField{
-			{Key: "IMAP Server", Value: host + " (Port 993, SSL)"},
-			{Key: "SMTP Server", Value: host + " (Port 587, STARTTLS)"},
+			{Key: "IMAP Server", Value: fmt.Sprintf("%s (Port %d, %s)", mailSettings.IMAP.Hostname, mailSettings.IMAP.Port, mailSettings.IMAP.Security)},
+			{Key: "SMTP Server", Value: fmt.Sprintf("%s (Port %d, %s)", mailSettings.SMTP.Hostname, mailSettings.SMTP.Port, mailSettings.SMTP.Security)},
 			{Key: "Username", Value: email},
 		}
 		setup.QRCodeData = base64.StdEncoding.EncodeToString(png)
@@ -490,10 +468,10 @@ func (m *DefaultModule) generatePlatformSetup(platform Platform, email, appPassw
 		setup.Fields = []InstructionField{
 			{Key: "Email", Value: email},
 			{Key: "Password", Value: appPassword},
-			{Key: "IMAP Server", Value: host},
-			{Key: "IMAP Port", Value: "993 (SSL/TLS)"},
-			{Key: "SMTP Server", Value: host},
-			{Key: "SMTP Port", Value: "587 (STARTTLS)"},
+			{Key: "IMAP Server", Value: mailSettings.IMAP.Hostname},
+			{Key: "IMAP Port", Value: fmt.Sprintf("%d (%s/TLS)", mailSettings.IMAP.Port, mailSettings.IMAP.Security)},
+			{Key: "SMTP Server", Value: mailSettings.SMTP.Hostname},
+			{Key: "SMTP Port", Value: fmt.Sprintf("%d (%s)", mailSettings.SMTP.Port, mailSettings.SMTP.Security)},
 			{Key: "Username", Value: email + " (full email address)"},
 		}
 	default:
@@ -508,15 +486,11 @@ func usesDeferredProfileDownload(platform Platform) bool {
 }
 
 func (m *DefaultModule) baseURL() string {
-	base := strings.TrimSpace(m.config.PublicBaseURL)
-	if base != "" {
-		base = strings.TrimRight(base, "/")
-		if !strings.Contains(base, "://") {
-			return "https://" + base
-		}
-		return base
-	}
-	return fmt.Sprintf("https://%s", m.config.Hostname)
+	return provisioning.ResolveBaseURL(m.config.PublicBaseURL, m.config.Hostname)
+}
+
+func (m *DefaultModule) profileDownloadURL(token string) string {
+	return fmt.Sprintf("%s/profile/download?token=%s", m.baseURL(), token)
 }
 
 func profileInstallSteps() []string {

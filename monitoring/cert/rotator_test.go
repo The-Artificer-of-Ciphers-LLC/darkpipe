@@ -76,12 +76,6 @@ func TestRenewWithRetry_DryRun(t *testing.T) {
 	}
 }
 
-func TestRenewIfNeeded_NoRenewal(t *testing.T) {
-	// For testing, we'll just check the logic without actual cert file
-	// since RenewIfNeeded requires a valid cert
-	t.Skip("RenewIfNeeded requires valid certificate file and watcher")
-}
-
 func TestRotatorConfig_Validation(t *testing.T) {
 	// Test various renewal types
 	configs := []RotatorConfig{

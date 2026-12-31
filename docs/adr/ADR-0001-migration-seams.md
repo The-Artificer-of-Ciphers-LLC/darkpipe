@@ -25,3 +25,6 @@ Adopt four migration modules with explicit seams:
    - Rejected: lower locality for independent concerns (auth, destination config, sync, flow).
 3. Force all providers to expose identical auth internals to wizard.
    - Rejected: seam leakage and weaker adapter isolation.
+
+## Addendum (2026-12-30): Multi-protocol Sync seam (`migrationsync`)
+The Sync seam originally introduced as `imapsync` (IMAP-only) was deepened into `deploy/setup/pkg/migrationsync`. `migrationsync.Module` now exposes `Preview(ctx)` and `Execute(ctx)` across IMAP mail, CalDAV, CardDAV, VCF, and ICS imports behind a single `ProgressReporter`-aware interface, replacing direct `mailmigrate` and `imapsync` orchestration in `wizard/flow` and `wizard/migrate_wizard.go`.

@@ -5,11 +5,11 @@
 package delivery
 
 import (
-	"os"
-	"strconv"
 	"sync"
 	"time"
 )
+
+const DefaultHistorySize = 1000
 
 // DeliveryTracker maintains an in-memory ring buffer of recent delivery events.
 type DeliveryTracker struct {
@@ -21,10 +21,10 @@ type DeliveryTracker struct {
 }
 
 // NewDeliveryTracker creates a tracker with the specified capacity.
-// Default is 1000 entries, configurable via MONITOR_DELIVERY_HISTORY env var.
+// Defaults to DefaultHistorySize (1000) when maxEntries <= 0.
 func NewDeliveryTracker(maxEntries int) *DeliveryTracker {
 	if maxEntries <= 0 {
-		maxEntries = getDefaultCapacity()
+		maxEntries = DefaultHistorySize
 	}
 
 	return &DeliveryTracker{
@@ -33,16 +33,6 @@ func NewDeliveryTracker(maxEntries int) *DeliveryTracker {
 		writeIndex: 0,
 		full:       false,
 	}
-}
-
-// getDefaultCapacity returns the configured capacity from environment or 1000.
-func getDefaultCapacity() int {
-	if env := os.Getenv("MONITOR_DELIVERY_HISTORY"); env != "" {
-		if capacity, err := strconv.Atoi(env); err == nil && capacity > 0 {
-			return capacity
-		}
-	}
-	return 1000
 }
 
 // Record adds a delivery entry to the ring buffer.

@@ -55,20 +55,29 @@ func TestDisplayStatusJSON(t *testing.T) {
 
 	// Redirect stdout to capture output
 	old := os.Stdout
-	r, w, _ := os.Pipe()
+	r, w, pipeErr := os.Pipe()
+	if pipeErr != nil {
+		t.Fatalf("os.Pipe failed: %v", pipeErr)
+	}
 	os.Stdout = w
+
+	var buf bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(&buf, r)
+		close(done)
+	}()
 
 	err := DisplayStatusJSON(status)
 	w.Close()
 	os.Stdout = old
+	<-done
+	r.Close()
 
 	if err != nil {
 		t.Fatalf("DisplayStatusJSON failed: %v", err)
 	}
 
-	// Read captured output
-	var buf bytes.Buffer
-	buf.ReadFrom(r)
 	output := buf.String()
 
 	// Verify it's valid JSON
@@ -196,7 +205,7 @@ func TestCheckCLIAlertsNoFile(t *testing.T) {
 	r, w, _ := os.Pipe()
 	os.Stdout = w
 
-	checkCLIAlerts()
+	checkCLIAlerts("")
 	w.Close()
 	os.Stdout = old
 
@@ -231,7 +240,7 @@ func TestCheckCLIAlertsWithFile(t *testing.T) {
 	r, w, _ := os.Pipe()
 	os.Stdout = w
 
-	checkCLIAlerts()
+	checkCLIAlerts("")
 	w.Close()
 	os.Stdout = old
 
