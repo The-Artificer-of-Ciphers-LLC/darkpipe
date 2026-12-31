@@ -18,8 +18,11 @@ on:
     - cron: '30 6 * * *'
   workflow_dispatch:
 
+# Isolate non-merge-group / non-success workflow_run triggers into their own concurrency group
+# so skipped runs cannot enter the `auto-point-release` queue and cancel a pending release run.
 concurrency:
-  group: auto-point-release
+  group: >-
+    ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.event != 'merge_group' || github.event.workflow_run.conclusion != 'success') && format('auto-point-release-noop-{0}', github.run_id) || 'auto-point-release' }}
   cancel-in-progress: false
 
 permissions:

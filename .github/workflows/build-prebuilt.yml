@@ -71,7 +71,10 @@ jobs:
             type=raw,value=${{ steps.ver.outputs.major_minor }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
             type=raw,value=latest
 
-      - uses: docker/build-push-action@v7
+      - name: Build and push cloud-relay
+        id: build_push
+        continue-on-error: true
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./cloud-relay/Dockerfile
@@ -81,7 +84,27 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max,ignore-error=true
+          cache-to: ${{ github.event_name != 'workflow_run' && 'type=gha,mode=max,ignore-error=true' || '' }}
+          build-args: |
+            VERSION=${{ inputs.tag || github.ref_name }}
+
+      - name: Wait before retrying build and push
+        if: steps.build_push.outcome == 'failure'
+        run: sleep 15
+
+      - name: Retry build and push cloud-relay
+        if: steps.build_push.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./cloud-relay/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: ${{ inputs.push }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: ${{ github.event_name != 'workflow_run' && 'type=gha,mode=max,ignore-error=true' || '' }}
           build-args: |
             VERSION=${{ inputs.tag || github.ref_name }}
 
@@ -143,7 +166,10 @@ jobs:
             type=raw,value=${{ matrix.stack }}
             type=raw,value=latest
 
-      - uses: docker/build-push-action@v7
+      - name: Build and push home-${{ matrix.mail }}
+        id: build_push
+        continue-on-error: true
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./home-device/${{ matrix.mail }}/Dockerfile
@@ -153,7 +179,29 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max,ignore-error=true
+          cache-to: ${{ github.event_name != 'workflow_run' && 'type=gha,mode=max,ignore-error=true' || '' }}
+          build-args: |
+            WEBMAIL=${{ matrix.webmail }}
+            CALENDAR=${{ matrix.calendar }}
+            VERSION=${{ inputs.tag || github.ref_name }}
+
+      - name: Wait before retrying build and push
+        if: steps.build_push.outcome == 'failure'
+        run: sleep 15
+
+      - name: Retry build and push home-${{ matrix.mail }}
+        if: steps.build_push.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./home-device/${{ matrix.mail }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: ${{ inputs.push }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: ${{ github.event_name != 'workflow_run' && 'type=gha,mode=max,ignore-error=true' || '' }}
           build-args: |
             WEBMAIL=${{ matrix.webmail }}
             CALENDAR=${{ matrix.calendar }}
@@ -200,7 +248,10 @@ jobs:
             type=raw,value=${{ steps.ver.outputs.major_minor }},enable=${{ steps.ver.outputs.is_semver == 'true' }}
             type=raw,value=latest
 
-      - uses: docker/build-push-action@v7
+      - name: Build and push home-profile-server
+        id: build_push
+        continue-on-error: true
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./home-device/profiles/Dockerfile
@@ -210,6 +261,26 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max,ignore-error=true
+          cache-to: ${{ github.event_name != 'workflow_run' && 'type=gha,mode=max,ignore-error=true' || '' }}
+          build-args: |
+            VERSION=${{ inputs.tag || github.ref_name }}
+
+      - name: Wait before retrying build and push
+        if: steps.build_push.outcome == 'failure'
+        run: sleep 15
+
+      - name: Retry build and push home-profile-server
+        if: steps.build_push.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./home-device/profiles/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: ${{ inputs.push }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: ${{ github.event_name != 'workflow_run' && 'type=gha,mode=max,ignore-error=true' || '' }}
           build-args: |
             VERSION=${{ inputs.tag || github.ref_name }}
