@@ -8,14 +8,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/darkpipe/darkpipe/deploy/setup/pkg/imapsync"
-	"github.com/darkpipe/darkpipe/deploy/setup/pkg/mailmigrate"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationdest"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationsource"
+	"github.com/darkpipe/darkpipe/deploy/setup/pkg/migrationsync"
 	"github.com/darkpipe/darkpipe/deploy/setup/pkg/providers"
-	"github.com/emersion/go-imap/v2/imapclient"
-	"github.com/emersion/go-webdav/caldav"
-	"github.com/emersion/go-webdav/carddav"
 )
 
 // MigrationConfig holds all configuration for migration wizard
@@ -35,13 +31,6 @@ type MigrationConfig struct {
 	VCFFile         string
 	ICSFile         string
 	BatchSize       int
-}
-
-func resolveSourcePrincipal(cfg *MigrationConfig) string {
-	if cfg.SourceUser != "" {
-		return cfg.SourceUser
-	}
-	return cfg.DestUser
 }
 
 // RunMigrationWizard executes the interactive migration wizard
@@ -96,12 +85,8 @@ func (f *Flow) showSourceMetadata(ctx context.Context, cfg *MigrationConfig) err
 }
 
 // connectToSource connects to source IMAP/CalDAV/CardDAV
-func (f *Flow) connectToSource(ctx context.Context, cfg *MigrationConfig) (*imapclient.Client, *caldav.Client, *carddav.Client, error) {
-	adapters, err := f.deps.Source.OpenAdapters(ctx, cfg.Provider)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return adapters.IMAP, adapters.CalDAV, adapters.CardDAV, nil
+func (f *Flow) connectToSource(ctx context.Context, cfg *MigrationConfig) (*migrationsource.SourceAdapters, error) {
+	return f.deps.Source.OpenAdapters(ctx, cfg.Provider)
 }
 
 // promptDestinationCredentials prompts for destination credentials if not provided
@@ -138,7 +123,7 @@ func (f *Flow) promptDestinationCredentials(cfg *MigrationConfig) error {
 }
 
 // connectToDestination connects to destination DarkPipe server
-func (f *Flow) connectToDestination(ctx context.Context, cfg *MigrationConfig) (*imapclient.Client, *caldav.Client, *carddav.Client, error) {
+func (f *Flow) connectToDestination(ctx context.Context, cfg *MigrationConfig) (*migrationdest.DestinationAdapters, error) {
 	adapters, err := f.deps.Dest.Connect(ctx, migrationdest.Config{
 		DestIMAP:    cfg.DestIMAP,
 		DestCalDAV:  cfg.DestCalDAV,
@@ -148,12 +133,12 @@ func (f *Flow) connectToDestination(ctx context.Context, cfg *MigrationConfig) (
 		TLSPolicy:   migrationdest.RequireTLS,
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("destination connection failed: %w", err)
+		return nil, fmt.Errorf("destination connection failed: %w", err)
 	}
 	for _, w := range adapters.Warnings {
 		f.deps.UI.Warning(fmt.Sprintf("Destination adapter warning: %v", w))
 	}
-	return adapters.IMAP, adapters.CalDAV, adapters.CardDAV, nil
+	return adapters, nil
 }
 
 // DryRunResult holds aggregated dry-run results
@@ -164,195 +149,102 @@ type DryRunResult struct {
 	TotalContacts  int
 }
 
-// runDryRun executes dry-run for all data types
-func (f *Flow) runDryRun(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Module, calSync *mailmigrate.CalDAVSync, cardSync *mailmigrate.CardDAVSync) (*DryRunResult, error) {
+// runDryRun executes dry-run for all data types via migrationsync.
+func (f *Flow) runDryRun(ctx context.Context, syncMod migrationsync.Module) (*DryRunResult, error) {
 	ui := f.deps.UI
-	result := &DryRunResult{}
+	ui.Info("Scanning migration sources...")
 
-	// IMAP dry-run
-	ui.Info("Scanning IMAP folders...")
-	imapDryRun, err := imapSync.Preview(ctx)
+	preview, err := syncMod.Preview(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("IMAP dry-run failed: %w", err)
+		return nil, err
 	}
 
-	// Display folder table
-	folderData := [][]string{{"Folder", "Messages", "Mapped To", "Status"}}
-	for _, folder := range imapDryRun.Folders {
-		status := "migrate"
-		if folder.Skipped {
-			status = "skip"
-		}
-		folderData = append(folderData, []string{
-			folder.Name,
-			fmt.Sprintf("%d", folder.Messages),
-			folder.MappedTo,
-			status,
-		})
+	for _, w := range preview.Warnings {
+		ui.Warning(w)
 	}
-	ui.Table(folderData)
 
-	result.TotalFolders = len(imapDryRun.Folders)
-	result.TotalMessages = imapDryRun.TotalMessages
-
-	sourcePrincipal := resolveSourcePrincipal(cfg)
-
-	// CalDAV dry-run if applicable
-	if calSync != nil && calSync.Source != nil {
-		ui.Info("Scanning calendars...")
-		calDryRun, err := calSync.DryRun(ctx, sourcePrincipal)
-		if err != nil {
-			ui.Warning(fmt.Sprintf("CalDAV dry-run failed (skipping calendars): %v", err))
-		} else {
-			calData := [][]string{{"Calendar", "Events"}}
-			for _, cal := range calDryRun.Calendars {
-				calData = append(calData, []string{cal.Name, fmt.Sprintf("%d", cal.EventCount)})
-				result.TotalCalEvents += cal.EventCount
+	if len(preview.Folders) > 0 {
+		folderData := [][]string{{"Folder", "Messages", "Mapped To", "Status"}}
+		for _, folder := range preview.Folders {
+			status := "migrate"
+			if folder.Skipped {
+				status = "skip"
 			}
-			ui.Table(calData)
+			folderData = append(folderData, []string{
+				folder.Name,
+				fmt.Sprintf("%d", folder.Messages),
+				folder.MappedTo,
+				status,
+			})
 		}
+		ui.Table(folderData)
 	}
 
-	// CardDAV dry-run if applicable
-	if cardSync != nil && cardSync.Source != nil {
-		ui.Info("Scanning contacts...")
-		cardDryRun, err := cardSync.DryRun(ctx, sourcePrincipal)
-		if err != nil {
-			ui.Warning(fmt.Sprintf("CardDAV dry-run failed (skipping contacts): %v", err))
-		} else {
-			cardData := [][]string{{"Address Book", "Contacts"}}
-			for _, book := range cardDryRun.Books {
-				cardData = append(cardData, []string{book.Name, fmt.Sprintf("%d", book.ContactCount)})
-				result.TotalContacts += book.ContactCount
-			}
-			ui.Table(cardData)
+	if len(preview.Calendars) > 0 {
+		calData := [][]string{{"Calendar", "Events"}}
+		for _, cal := range preview.Calendars {
+			calData = append(calData, []string{cal.Name, fmt.Sprintf("%d", cal.EventCount)})
 		}
+		ui.Table(calData)
 	}
 
-	// VCF file dry-run if provided
-	if cfg.VCFFile != "" {
-		ui.Info(fmt.Sprintf("Scanning VCF file: %s", cfg.VCFFile))
-		vcfDryRun, err := mailmigrate.DryRunVCF(cfg.VCFFile)
-		if err != nil {
-			ui.Warning(fmt.Sprintf("VCF dry-run failed: %v", err))
-		} else {
-			ui.Success(fmt.Sprintf("VCF file contains %d contacts", vcfDryRun.Total))
-			result.TotalContacts += vcfDryRun.Total
+	if len(preview.AddressBooks) > 0 {
+		cardData := [][]string{{"Address Book", "Contacts"}}
+		for _, book := range preview.AddressBooks {
+			cardData = append(cardData, []string{book.Name, fmt.Sprintf("%d", book.ContactCount)})
 		}
+		ui.Table(cardData)
 	}
 
-	// ICS file dry-run if provided
-	if cfg.ICSFile != "" {
-		ui.Info(fmt.Sprintf("Scanning ICS file: %s", cfg.ICSFile))
-		icsDryRun, err := mailmigrate.DryRunICS(cfg.ICSFile)
-		if err != nil {
-			ui.Warning(fmt.Sprintf("ICS dry-run failed: %v", err))
-		} else {
-			ui.Success(fmt.Sprintf("ICS file contains %d events", icsDryRun.Total))
-			result.TotalCalEvents += icsDryRun.Total
-		}
+	if preview.VCFContacts > 0 {
+		ui.Success(fmt.Sprintf("VCF file contains %d contacts", preview.VCFContacts))
+	}
+	if preview.ICSEvents > 0 {
+		ui.Success(fmt.Sprintf("ICS file contains %d events", preview.ICSEvents))
 	}
 
-	return result, nil
+	return &DryRunResult{
+		TotalFolders:   preview.TotalFolders,
+		TotalMessages:  preview.TotalMessages,
+		TotalCalEvents: preview.TotalCalEvents,
+		TotalContacts:  preview.TotalContacts,
+	}, nil
 }
 
 // MigrationResult holds aggregated migration results
 type MigrationResult struct {
-	MessagesMigrated int
-	MessagesSkipped  int
-	MessagesErrors   int
+	MessagesMigrated  int
+	MessagesSkipped   int
+	MessagesErrors    int
 	CalEventsMigrated int
-	CalEventsErrors  int
-	ContactsCreated  int
-	ContactsMerged   int
-	ContactsErrors   int
+	CalEventsErrors   int
+	ContactsCreated   int
+	ContactsMerged    int
+	ContactsErrors    int
 }
 
-// runMigration executes the actual migration with progress bars
-func (f *Flow) runMigration(ctx context.Context, cfg *MigrationConfig, imapSync imapsync.Module, calSync *mailmigrate.CalDAVSync, cardSync *mailmigrate.CardDAVSync, totalFolders int) (*MigrationResult, error) {
+// runMigration executes the actual migration via migrationsync.
+func (f *Flow) runMigration(ctx context.Context, syncMod migrationsync.Module) (*MigrationResult, error) {
 	ui := f.deps.UI
-	result := &MigrationResult{}
-
-	// Create progress tracker
-	progress := NewMigrationProgress()
-	progress.Start()
-	progress.SetOverall(totalFolders)
-
-	// Wire up progress callbacks
-	imapSync.SetProgressCallbacks(progress.UpdateFolder, progress.StartFolder, progress.CompleteFolder)
-
-	// Run IMAP sync
-	imapResult, err := imapSync.Execute(ctx)
+	execRes, err := syncMod.Execute(ctx)
 	if err != nil {
-		progress.Stop()
-		return nil, fmt.Errorf("IMAP sync failed: %w", err)
+		return nil, err
 	}
 
-	result.MessagesMigrated = imapResult.TotalMigrated
-	result.MessagesSkipped = imapResult.TotalSkipped
-	result.MessagesErrors = imapResult.TotalErrors
-
-	sourcePrincipal := resolveSourcePrincipal(cfg)
-
-	// Run CalDAV sync if applicable
-	if calSync != nil && calSync.Source != nil {
-		ui.Info("Migrating calendars...")
-		calResult, err := calSync.SyncAll(ctx, sourcePrincipal, cfg.DestUser)
-		if err != nil {
-			ui.Warning(fmt.Sprintf("CalDAV sync failed: %v", err))
-		} else {
-			result.CalEventsMigrated = calResult.Migrated
-			result.CalEventsErrors = calResult.Errors
-		}
+	for _, w := range execRes.Warnings {
+		ui.Warning(w)
 	}
 
-	// Run CardDAV sync if applicable
-	if cardSync != nil && cardSync.Source != nil {
-		ui.Info("Migrating contacts...")
-		cardResult, err := cardSync.SyncAll(ctx, sourcePrincipal, cfg.DestUser)
-		if err != nil {
-			ui.Warning(fmt.Sprintf("CardDAV sync failed: %v", err))
-		} else {
-			result.ContactsCreated = cardResult.Created
-			result.ContactsMerged = cardResult.Merged
-			result.ContactsErrors = cardResult.Errors
-		}
-	}
-
-	// Import VCF if provided
-	if cfg.VCFFile != "" {
-		ui.Info(fmt.Sprintf("Importing VCF file: %s", cfg.VCFFile))
-		// Note: This requires a CardDAV client, skip if not available
-		if cardSync != nil && cardSync.Dest != nil {
-			vcfResult, err := mailmigrate.ImportVCF(ctx, cfg.VCFFile, cardSync.Dest, "/default/", cardSync.State, cfg.StatePath, cfg.ContactsMode, nil)
-			if err != nil {
-				ui.Warning(fmt.Sprintf("VCF import failed: %v", err))
-			} else {
-				result.ContactsCreated += vcfResult.Created
-				result.ContactsMerged += vcfResult.Merged
-				result.ContactsErrors += vcfResult.Errors
-			}
-		}
-	}
-
-	// Import ICS if provided
-	if cfg.ICSFile != "" {
-		ui.Info(fmt.Sprintf("Importing ICS file: %s", cfg.ICSFile))
-		// Note: This requires a CalDAV client, skip if not available
-		if calSync != nil && calSync.Dest != nil {
-			icsResult, err := mailmigrate.ImportICS(ctx, cfg.ICSFile, calSync.Dest, "/default/", calSync.State, cfg.StatePath, nil)
-			if err != nil {
-				ui.Warning(fmt.Sprintf("ICS import failed: %v", err))
-			} else {
-				result.CalEventsMigrated += icsResult.Imported
-				result.CalEventsErrors += icsResult.Errors
-			}
-		}
-	}
-
-	progress.Stop()
-
-	return result, nil
+	return &MigrationResult{
+		MessagesMigrated:  execRes.MessagesMigrated,
+		MessagesSkipped:   execRes.MessagesSkipped,
+		MessagesErrors:    execRes.MessagesErrors,
+		CalEventsMigrated: execRes.CalEventsMigrated,
+		CalEventsErrors:   execRes.CalEventsErrors,
+		ContactsCreated:   execRes.ContactsCreated,
+		ContactsMerged:    execRes.ContactsMerged,
+		ContactsErrors:    execRes.ContactsErrors,
+	}, nil
 }
 
 // displayMigrationSummary displays the final migration summary

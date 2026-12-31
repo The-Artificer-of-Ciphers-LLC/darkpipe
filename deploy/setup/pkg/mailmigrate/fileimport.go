@@ -7,7 +7,6 @@ package mailmigrate
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"strings"
 
@@ -48,122 +47,19 @@ type ICSDryRunResult struct {
 
 // ImportVCF imports contacts from a VCF file to a CardDAV server.
 func ImportVCF(ctx context.Context, filePath string, dest *carddav.Client, destPath string, state *MigrationState, statePath string, mergeMode string, onProgress func(current, total int)) (*VCFImportResult, error) {
-	result := &VCFImportResult{}
-
-	// Parse VCF file
 	cards, err := parseVCFFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse VCF file: %w", err)
 	}
 
-	result.Total = len(cards)
-
-	// Query all contacts from destination (for merge detection)
-	destQuery := carddav.AddressBookQuery{
-		DataRequest: carddav.AddressDataRequest{
-			Props: []string{"*"},
-		},
-	}
-
-	destObjects, err := dest.QueryAddressBook(ctx, destPath, &destQuery)
-	if err != nil {
-		// If destination doesn't exist, assume empty
-		destObjects = nil
-	}
-
-	// Build destination email index
-	destByEmail := make(map[string]*carddav.AddressObject)
-	for i := range destObjects {
-		email := extractPrimaryEmail(destObjects[i].Card)
-		if email != "" {
-			destByEmail[email] = &destObjects[i]
-		}
-	}
-
-	// Import each card
-	for i, card := range cards {
-		email := extractPrimaryEmail(card)
-		if email == "" {
-			log.Printf("Warning: contact has no email, skipping")
-			result.Errors++
-			continue
-		}
-
-		// Check if already migrated
-		if state.IsContactMigrated(email) {
-			result.Skipped++
-			if onProgress != nil {
-				onProgress(i+1, result.Total)
-			}
-			continue
-		}
-
-		// Check if contact exists in destination
-		destObj, exists := destByEmail[email]
-
-		var cardToWrite vcard.Card
-		var merged bool
-
-		if exists {
-			// Contact exists - apply merge logic
-			switch mergeMode {
-			case "append":
-				// Fill empty fields from source, don't overwrite
-				mergedCard, _ := mergeContact(destObj.Card, card)
-				cardToWrite = mergedCard
-				merged = true
-
-			case "overwrite":
-				// Replace with source
-				cardToWrite = card
-
-			case "skip":
-				// Skip entirely
-				result.Skipped++
-				if onProgress != nil {
-					onProgress(i+1, result.Total)
-				}
-				continue
-			}
-		} else {
-			// New contact
-			cardToWrite = card
-		}
-
-		// PUT contact to destination
-		contactPath := fmt.Sprintf("%s/%s.vcf", destPath, email)
-		_, err = dest.PutAddressObject(ctx, contactPath, cardToWrite, nil)
-		if err != nil {
-			log.Printf("Warning: failed to put contact %s: %v", email, err)
-			result.Errors++
-			continue
-		}
-
-		// Mark as migrated
-		if err := state.MarkContactMigrated(email); err != nil {
-			log.Printf("Warning: failed to mark contact %s as migrated: %v", email, err)
-		}
-
-		if merged {
-			result.Merged++
-		} else {
-			result.Created++
-		}
-
-		if onProgress != nil {
-			onProgress(i+1, result.Total)
-		}
-
-		// Periodic save
-		if (i+1)%100 == 0 {
-			state.Save()
-		}
-	}
-
-	// Final save
-	state.Save()
-
-	return result, nil
+	counts := upsertContacts(ctx, dest, destPath, cards, state, mergeMode, onProgress)
+	return &VCFImportResult{
+		Total:   len(cards),
+		Created: counts.created,
+		Merged:  counts.merged,
+		Skipped: counts.skipped,
+		Errors:  counts.errors,
+	}, nil
 }
 
 // DryRunVCF analyzes a VCF file without importing.
@@ -191,82 +87,31 @@ func DryRunVCF(filePath string) (*VCFDryRunResult, error) {
 
 // ImportICS imports calendar events from an ICS file to a CalDAV server.
 func ImportICS(ctx context.Context, filePath string, dest *caldav.Client, destPath string, state *MigrationState, statePath string, onProgress func(current, total int)) (*ICSImportResult, error) {
-	result := &ICSImportResult{}
-
-	// Parse ICS file
 	calendars, err := parseICSFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse ICS file: %w", err)
 	}
 
-	// Count events
-	var events []*ical.Component
-	for _, cal := range calendars {
-		for _, comp := range cal.Children {
+	var wrappedEvents []*ical.Calendar
+	for _, srcCal := range calendars {
+		for _, comp := range srcCal.Children {
 			if comp.Name == "VEVENT" {
-				events = append(events, comp)
+				cal := ical.NewCalendar()
+				cal.Props.SetText("VERSION", "2.0")
+				cal.Props.SetText("PRODID", "-//DarkPipe//Mail Migration//EN")
+				cal.Children = append(cal.Children, comp)
+				wrappedEvents = append(wrappedEvents, cal)
 			}
 		}
 	}
 
-	result.Total = len(events)
-
-	// Import each event
-	for i, event := range events {
-		// Extract UID
-		uidProp := event.Props.Get("UID")
-		if uidProp == nil {
-			log.Printf("Warning: event has no UID, skipping")
-			result.Errors++
-			continue
-		}
-		uid := uidProp.Value
-
-		// Check if already migrated
-		if state.IsCalEventMigrated(uid) {
-			result.Skipped++
-			if onProgress != nil {
-				onProgress(i+1, result.Total)
-			}
-			continue
-		}
-
-		// Wrap event in VCALENDAR envelope
-		cal := ical.NewCalendar()
-		cal.Props.SetText("VERSION", "2.0")
-		cal.Props.SetText("PRODID", "-//DarkPipe//Mail Migration//EN")
-		cal.Children = append(cal.Children, event)
-
-		// PUT to destination
-		eventPath := fmt.Sprintf("%s/%s.ics", destPath, uid)
-		_, err = dest.PutCalendarObject(ctx, eventPath, cal, nil)
-		if err != nil {
-			log.Printf("Warning: failed to put event %s: %v", uid, err)
-			result.Errors++
-			continue
-		}
-
-		// Mark as migrated
-		if err := state.MarkCalEventMigrated(uid); err != nil {
-			log.Printf("Warning: failed to mark event %s as migrated: %v", uid, err)
-		}
-
-		result.Imported++
-
-		if onProgress != nil {
-			onProgress(i+1, result.Total)
-		}
-
-		// Periodic save
-		if (i+1)%100 == 0 {
-			state.Save()
-		}
-	}
-
-	// Final save
-	state.Save()
-
-	return result, nil
+	counts := upsertCalendarEvents(ctx, dest, destPath, wrappedEvents, state, onProgress)
+	return &ICSImportResult{
+		Total:    len(wrappedEvents),
+		Imported: counts.migrated,
+		Skipped:  counts.skipped,
+		Errors:   counts.errors,
+	}, nil
 }
 
 // DryRunICS analyzes an ICS file without importing.
